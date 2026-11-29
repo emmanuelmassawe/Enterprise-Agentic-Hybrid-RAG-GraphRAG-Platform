@@ -62,6 +62,9 @@ done
 log "aligning app_user password for this run"
 run_owner -c "ALTER ROLE app_user LOGIN PASSWORD '$APP_PASSWORD'"
 
+log "asserting the schema contract the adapters rely on"
+run_owner -f - < "$TESTS_DIR/schema_contract.sql"
+
 log "seeding two adversarial tenants"
 run_owner -f - < "$TESTS_DIR/seed_two_tenants.sql"
 

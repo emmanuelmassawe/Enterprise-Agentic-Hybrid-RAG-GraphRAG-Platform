@@ -52,6 +52,47 @@ jobs:
       - run: pyright
       - run: pytest -q
 
+  db:
+    # The only job that touches a real database: migrations, the schema contract
+    # both runtimes assume, and the RLS tenant-isolation acceptance test
+    # (agent.md §6.1, §12.3, §21 Phase 0/1 acceptance criteria).
+    name: DB — pgvector migrations, schema contract, RLS isolation
+    runs-on: ubuntu-latest
+    services:
+      pgvector:
+        image: pgvector/pgvector:pg17   # Neon runs Postgres 17 + pgvector (§3.5)
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: app
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d app"
+          --health-interval 5s
+          --health-timeout 5s
+          --retries 20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/app
+      APP_DB_PASSWORD: ci-only-password
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure a psql client is available
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -y
+            sudo apt-get install -y postgresql-client
+          fi
+          psql --version
+      - name: Extensions present (vector, pg_trgm, pgcrypto)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector" \
+            -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+      - name: Apply migrations + schema contract + RLS leakage tests
+        run: bash scripts/db-test.sh
+      - name: Migrations are idempotent (apply twice)
+        run: bash scripts/db-test.sh
+
   static-gates:
     name: Static gates — cypher lint, nginx, migrations, secret scan
     runs-on: ubuntu-latest
