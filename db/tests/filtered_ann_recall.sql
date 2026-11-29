@@ -9,26 +9,28 @@
 --
 -- with `hnsw.iterative_scan = relaxed_order` set inside the same transaction.
 -- pgvector applies filters AFTER the index scan, so with the default
--- `hnsw.ef_search = 40` a predicate matching ~10% of the table yields ~4
--- candidates and the LIMIT cannot even be filled. This measures that, using the
--- corpus ann_corpus.sql builds (200 chunks for the querying tenant, 1800 for
--- another), and asserts:
+-- `hnsw.ef_search = 40` a predicate matching ~10% of the table can leave the
+-- LIMIT unfilled. This measures that against the corpus ann_corpus.sql builds
+-- (200 chunks for the querying tenant in 20 clusters, 1800 orthogonal
+-- distractors for another tenant) and asserts:
 --
 --   * the ANN plan really uses `chunks_embedding_hnsw` — otherwise the numbers
---     are an exact scan in disguise and prove nothing;
+--     are an exact scan in disguise and prove nothing. This is not a theoretical
+--     worry: the first CI run of this file forgot to re-enable index scans after
+--     the brute-force ranking, and this assertion is what caught it;
 --   * with `relaxed_order` the LIMIT is always filled (k rows);
---   * recall@k against a brute-force exact ranking is >= 0.8, and never worse
---     than with iterative scans off;
+--   * recall@k is >= 0.8, and never worse than with iterative scans off;
 --   * no id from the other tenant comes back — checked from a session scoped to
 --     THAT tenant, so RLS cannot hide a leak from the assertion.
 --
--- MUST be run as `app_user` (NOBYPASSRLS), not as the owner: a superuser
--- bypasses RLS whatever FORCE says, which would measure an unfiltered scan and
--- report a perfect recall that production never gets. The file asserts the role
--- is neither superuser nor BYPASSRLS, and that RLS really is biting, before it
--- measures anything.
+-- Queries are the cluster axes `e_m`, so the exact top-10 is the ten chunks of
+-- cluster m at distances 0.009…0.293 — unambiguous under halfvec's ~1e-4
+-- precision (see ann_corpus.sql for why uniform random vectors cannot be used).
 --
--- The corpus is dropped by scripts/db-test.sh afterwards, pass or fail.
+-- MUST be run as `app_user` (NOBYPASSRLS), not as the owner: a superuser
+-- bypasses RLS whatever FORCE says, which would measure an UNFILTERED scan and
+-- report a recall production never gets. The file asserts the role is neither
+-- superuser nor BYPASSRLS, and that RLS really is biting, before measuring.
 \set ON_ERROR_STOP on
 
 DO $test$
@@ -37,6 +39,7 @@ DECLARE
   tenant_d   constant uuid := '44444444-0000-4000-8000-00000000000d';
   user_c     constant uuid := '33333333-0000-4000-8000-0000000000c1';
   expected_c constant int  := 200;  -- 20 documents x 10 chunks, all readable
+  clusters   constant int  := 20;
   k          constant int  := 10;
   query_runs constant int  := 5;
   dims       constant int  := 768;  -- §6.1 halfvec(768)
@@ -55,6 +58,8 @@ DECLARE
   ann_on     uuid[];
   recall_on  numeric := 0;
   recall_off numeric := 0;
+  rows_off   int     := 0;
+  cluster    int;
   overlap    int;
   leaked     int;
   n          bigint;
@@ -86,7 +91,7 @@ BEGIN
   --    querying tenant may see 200 of them.
   SELECT count(*) INTO n FROM chunks;
   IF n <> expected_c THEN
-    RAISE EXCEPTION 'ANN RECALL: % sees % chunks while scoped to tenant C, expected % — RLS is not filtering, so nothing below is a FILTERED ANN measurement',
+    RAISE EXCEPTION 'ANN RECALL: % sees % chunks while scoped to tenant C, expected % — RLS is not filtering, so nothing below measures a FILTERED ANN scan',
       current_user, n, expected_c;
   END IF;
 
@@ -109,10 +114,12 @@ BEGIN
   $q$;
 
   FOR run IN 1..query_runs LOOP
-    SELECT '[' || string_agg(((random() * 2) - 1)::text, ',' ORDER BY ord) || ']'
+    cluster := 1 + ((run * 7) % clusters);
+    SELECT '[' || string_agg(CASE WHEN ord = cluster THEN '1' ELSE '0' END,
+                             ',' ORDER BY ord) || ']'
       INTO vec FROM generate_series(1, dims) ord;
 
-    -- 3a. Ground truth: brute force, no index.
+    -- 3a. Ground truth: brute force, no index at all.
     EXECUTE 'SET enable_indexscan = off';
     EXECUTE 'SET enable_bitmapscan = off';
     EXECUTE 'SET enable_seqscan = on';
@@ -121,7 +128,11 @@ BEGIN
       exact_ids := exact_ids || rec.id;
     END LOOP;
 
-    -- 3b. ANN with pgvector's defaults (iterative scan off) …
+    -- 3b. ANN with pgvector's defaults (iterative scan off). Index scans must be
+    --     switched back ON here: the brute-force step above turned them off, and
+    --     leaving them off silently measures an exact sort instead.
+    EXECUTE 'SET enable_indexscan = on';
+    EXECUTE 'SET enable_bitmapscan = on';
     EXECUTE 'SET enable_seqscan = off';
     EXECUTE 'SET hnsw.ef_search = 40';
     EXECUTE 'SET hnsw.iterative_scan = off';
@@ -142,7 +153,11 @@ BEGIN
       plan_text := '';
       FOR prow IN EXECUTE 'EXPLAIN (FORMAT TEXT) ' || ann_sql
                   USING tenant_c, principals, vec, k LOOP
-        plan_text := plan_text || prow."QUERY PLAN" || ' ';
+        -- Only the plan node lines: the Sort Key line would embed all 768
+        -- components of the query vector in any error message.
+        IF length(prow."QUERY PLAN") < 200 THEN
+          plan_text := plan_text || prow."QUERY PLAN" || ' ';
+        END IF;
       END LOOP;
       IF position('chunks_embedding_hnsw' in plan_text) = 0 THEN
         failures := failures || format(
@@ -160,6 +175,7 @@ BEGIN
         'query %s: with hnsw.iterative_scan = relaxed_order the ANN scan returned %s rows, expected the full %s',
         run, cardinality(ann_on), k);
     END IF;
+    rows_off := rows_off + cardinality(ann_off);
 
     SELECT count(*) INTO overlap
       FROM unnest(ann_on) a(id) JOIN unnest(exact_ids) e(id) ON a.id = e.id;
@@ -199,8 +215,9 @@ BEGIN
   EXECUTE 'RESET hnsw.iterative_scan';
   PERFORM set_config('app.tenant_id', '', false);
 
-  RAISE NOTICE 'filtered ANN recall@% over % queries: iterative_scan off = %, relaxed_order = % (tenant C owns % of 2000 chunks, pgvector %)',
-    k, query_runs, round(recall_off, 3), round(recall_on, 3), expected_c, ext;
+  RAISE NOTICE 'filtered ANN recall@% over % queries (tenant C owns % of 2000 chunks, pgvector %): iterative_scan off = % (avg % rows returned), relaxed_order = %',
+    k, query_runs, expected_c, ext, round(recall_off, 3),
+    round(rows_off::numeric / query_runs, 1), round(recall_on, 3);
 
   IF cardinality(failures) > 0 THEN
     RAISE EXCEPTION 'FILTERED ANN RECALL FAILED: %', array_to_string(failures, ' | ');
