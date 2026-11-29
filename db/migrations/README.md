@@ -10,11 +10,13 @@ Conventions:
 
 `0001_baseline.sql` creates the full core schema (agent.md §6.1) with
 Postgres RLS enforced per tenant via `current_setting('app.tenant_id')`.
+`0002_rls_empty_tenant_context.sql` makes that predicate fail closed when the
+setting is empty rather than raising a uuid cast error.
 
 ## Apply (local)
 
 ```sh
-psql "$DATABASE_URL" -f migrations/0001_baseline.sql
+DATABASE_URL=postgres://… scripts/db-migrate.sh   # every file, in order
 ```
 
 ## Apply (Neon, Phase 1+)

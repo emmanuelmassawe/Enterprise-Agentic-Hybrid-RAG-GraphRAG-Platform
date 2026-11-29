@@ -98,14 +98,29 @@ BEGIN
   RAISE NOTICE 'own-tenant write: OK';
 END $$;
 
--- 5. Unset tenant context = fail closed (zero rows, no leakage).
+-- 5. Missing OR empty tenant context = fail closed (§12.3 rule 1).
+--    `set_config(…, NULL, …)` stores the empty string, which migration 0002
+--    turns into NULL before the uuid cast: zero rows, and no error. An error
+--    here would mean one bad tenant id breaks every statement in the session.
 DO $$
 DECLARE n bigint;
 BEGIN
   PERFORM set_config('app.tenant_id', NULL, false);
   SELECT count(*) INTO n FROM chunks;
   IF n <> 0 THEN RAISE EXCEPTION 'RLS LEAK: % chunks visible with no tenant set', n; END IF;
-  RAISE NOTICE 'fail-closed on missing tenant: OK';
+
+  PERFORM set_config('app.tenant_id', '', false);
+  SELECT count(*) INTO n FROM chunks;
+  IF n <> 0 THEN RAISE EXCEPTION 'RLS LEAK: % chunks visible with an empty tenant id', n; END IF;
+  SELECT count(*) INTO n FROM entities WHERE name_norm = 'refund window';
+  IF n <> 0 THEN RAISE EXCEPTION 'RLS LEAK: % entities visible with an empty tenant id', n; END IF;
+
+  -- The never-set state (current_setting(..., true) IS NULL) must behave the
+  -- same way, so RESET rather than assign.
+  EXECUTE 'RESET app.tenant_id';
+  SELECT count(*) INTO n FROM chunks;
+  IF n <> 0 THEN RAISE EXCEPTION 'RLS LEAK: % chunks visible after RESET', n; END IF;
+  RAISE NOTICE 'fail-closed on missing/empty tenant: OK';
 END $$;
 
 SET app.tenant_id = '11111111-1111-4111-8111-111111111111';
