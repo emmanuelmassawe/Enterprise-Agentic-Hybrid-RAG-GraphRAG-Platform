@@ -58,11 +58,24 @@ else
     cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
   fi
   trap cleanup EXIT
-  for _ in $(seq 1 60); do
-    if docker exec "$CONTAINER" pg_isready -U postgres -d app >/dev/null 2>&1; then break; fi
+  # Readiness is NOT just `pg_isready`. The official postgres image starts a
+  # TEMPORARY server while it runs initdb and CREATE DATABASE, then shuts it down
+  # and starts the real one. pg_isready can succeed inside that ~200 ms window
+  # (the socket is up and `app` exists) and the very next connection dies with
+  # "the database system is shutting down" — that flake cost a CI run. So wait
+  # for the readiness line to appear TWICE in the server log (temp + real) AND
+  # for an actual query against the target database to succeed.
+  ready() { docker exec "$CONTAINER" psql -U postgres -d app -Atc 'SELECT 1' >/dev/null 2>&1; }
+  startups() { docker logs "$CONTAINER" 2>&1 | grep -c 'database system is ready to accept connections' || true; }
+  for _ in $(seq 1 90); do
+    if [[ "$(startups)" -ge 2 ]] && ready; then break; fi
     sleep 1
   done
-  docker exec "$CONTAINER" pg_isready -U postgres -d app >/dev/null
+  if ! ready; then
+    echo "db-test: $CONTAINER never became ready" >&2
+    docker logs --tail 60 "$CONTAINER" >&2 || true
+    exit 1
+  fi
   run_owner() { docker exec -i "$CONTAINER" psql -U postgres -d app -v ON_ERROR_STOP=1 -q "$@"; }
   run_app()   { docker exec -i -e PGPASSWORD="$APP_PASSWORD" "$CONTAINER" \
                   psql -U app_user -h 127.0.0.1 -d app -v ON_ERROR_STOP=1 -q "$@"; }
