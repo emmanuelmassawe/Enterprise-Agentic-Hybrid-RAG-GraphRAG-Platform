@@ -75,7 +75,7 @@ async def require_service_auth(
         raise HTTPException(status_code=403, detail="invalid access token")
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="missing bearer token")
-    payload = verify_internal_jwt(authorization[len("Bearer "):], settings)
+    payload = verify_internal_jwt(authorization[len("Bearer ") :], settings)
     # Bind the JWT tenant to the gateway-set header (defense in depth).
     tenant_header = request.headers.get("x-tenant-id")
     if tenant_header and payload.get("tenant_id") not in (None, tenant_header):
