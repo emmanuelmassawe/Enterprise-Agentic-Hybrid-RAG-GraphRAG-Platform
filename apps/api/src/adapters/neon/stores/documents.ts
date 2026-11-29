@@ -48,6 +48,11 @@ function mapVersion(row: Record<string, unknown>): DocumentVersionRow {
     pageCount: (row.page_count as number | null) ?? null,
     status: row.status as DocumentVersionRow["status"],
     isCurrent: Boolean(row.is_current),
+    // `row.graph_pending === true` rather than `Boolean(...)`: a database that
+    // predates migration 0003 has no such column, and an absent projection flag
+    // must read as "not known to be missing", not as a hard error on every read.
+    graphPending: row.graph_pending === true,
+    graphErrorCode: (row.graph_error_code as string | null) ?? null,
     embeddingSpaceId: (row.embedding_space_id as string | null) ?? null,
   };
 }

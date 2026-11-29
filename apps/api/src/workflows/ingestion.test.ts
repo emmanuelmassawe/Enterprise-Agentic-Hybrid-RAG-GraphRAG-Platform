@@ -211,6 +211,40 @@ describe("orchestrateIngestion", () => {
     expect(result.stage).toBe("index");
   });
 
+  it("carries `graphPending` through a successful ingestion (ADR-0017)", async () => {
+    // §7.4: a graph failure must not block search, so the worker reports `done`
+    // with the gap flagged. Dropping the flag here would leave the caller with a
+    // result that says everything succeeded and no way to see that the document is
+    // missing from the graph channel.
+    const h = harness([
+      doneEvent({
+        status: "done",
+        stage: "finalize",
+        errorCode: "graph_unavailable",
+        graphPending: true,
+        stats: { chunks: 4, entities: 0, llmCalls: 1 },
+      }),
+    ]);
+    const { deps, world } = depsFor(h);
+    const result = await orchestrateIngestion(deps, params(), h.step, "i-graph");
+
+    expect(result.outcome).toBe("done");
+    expect(result.graphPending).toBe(true);
+    expect(result.errorCode).toBe("graph_unavailable");
+    const job = [...world.jobs.values()][0];
+    expect(job?.status).toBe("done");
+    // The stats survive the round trip, including the graph-stage counters.
+    expect(job?.stats).toMatchObject({ entities: 0, llmCalls: 1 });
+  });
+
+  it("omits `graphPending` when the projection was built", async () => {
+    const h = harness([doneEvent()]);
+    const { deps } = depsFor(h);
+    const result = await orchestrateIngestion(deps, params(), h.step, "i-graph-ok");
+    expect(result.outcome).toBe("done");
+    expect(result.graphPending).toBeUndefined();
+  });
+
   it("fails the job on a malformed completion event instead of guessing", async () => {
     const h = harness([{ type: "ingest-done", nonsense: true } as unknown as IngestDoneEvent]);
     const { deps, world } = depsFor(h);

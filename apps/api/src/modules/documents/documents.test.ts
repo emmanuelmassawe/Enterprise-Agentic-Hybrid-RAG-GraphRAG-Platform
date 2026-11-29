@@ -8,7 +8,14 @@ import type {
 } from "@platform/contracts";
 import { createApiApp } from "../../app.js";
 import { createTestDeps, TEST_GATEWAY_SECRET, testEnv } from "../../testing/deps.js";
-import { TENANT_A, TENANT_B, USER_A, seedPdfObject, seedTextObject } from "../../testing/fakes.js";
+import {
+  TENANT_A,
+  TENANT_B,
+  USER_A,
+  seedDocument,
+  seedPdfObject,
+  seedTextObject,
+} from "../../testing/fakes.js";
 import { signGatewayMarker } from "@platform/auth";
 
 /**
@@ -337,6 +344,54 @@ describe("GET /v1/documents and /v1/documents/{id}", () => {
     expect(body.id).toBe(init.documentId);
     expect(body.ingestion.status).toBe("queued");
     expect(body.ingestion.stage).toBe("fetch");
+  });
+
+  it("reports a missing graph projection without calling the document failed (§7.4)", async () => {
+    // The document IS searchable: stages 1-6 finished. Only its Neo4j projection
+    // is absent, so it contributes nothing to the graph channel. Saying "failed"
+    // here would be the one wrong answer (ADR-0017), and saying nothing would make
+    // the gap invisible to whoever is debugging a thin answer.
+    const { app, world } = setup();
+    const documentId = "22222222-2222-4222-8222-222222222222";
+    seedDocument(world, {
+      tenantId: TENANT_A,
+      documentId,
+      versionId: "33333333-3333-4333-8333-333333333333",
+      title: "Graph pending",
+      status: "ready",
+      graphPending: true,
+      graphErrorCode: "graph_unavailable",
+    });
+
+    const res = await app.request(`http://api/v1/documents/${documentId}`, {
+      headers: await headers(),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as DocumentDetail;
+    expect(body.status).toBe("ready");
+    expect(body.ingestion.graphPending).toBe(true);
+    expect(body.ingestion.graphErrorCode).toBe("graph_unavailable");
+  });
+
+  it("omits the graph flags once the projection is written", async () => {
+    const { app, world } = setup();
+    const documentId = "44444444-4444-4444-8444-444444444444";
+    seedDocument(world, {
+      tenantId: TENANT_A,
+      documentId,
+      versionId: "55555555-5555-4555-8555-555555555555",
+      title: "Graph built",
+      status: "ready",
+    });
+
+    const res = await app.request(`http://api/v1/documents/${documentId}`, {
+      headers: await headers(),
+    });
+    const body = (await res.json()) as DocumentDetail;
+    // `false` is not reported: the healthy case adds nothing to the payload, so a
+    // caller can treat presence as "there is a gap to look at".
+    expect("graphPending" in body.ingestion).toBe(false);
+    expect("graphErrorCode" in body.ingestion).toBe(false);
   });
 
   it("404s a document that does not exist", async () => {

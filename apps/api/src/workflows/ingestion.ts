@@ -44,9 +44,13 @@ export interface IngestionDeps {
 }
 
 /**
- * States the workflow stops on. `searchable` counts as finished for Phase 1:
- * stages 7-9 (extract/resolve/graph) arrive in Phase 2, so index is the last
- * stage that produces user-visible value (§7.2).
+ * States the workflow stops on.
+ *
+ * `searchable` counts as finished because §7.2 makes the document user-visible at
+ * stage 6: stages 7-9 (extract/resolve/graph) run afterwards inside the same job,
+ * and a failure there is reported as `done` + `graphPending` rather than as a
+ * failed ingestion (§7.4, ADR-0017). The workflow therefore never waits on the
+ * graph, and never retries a document that is already searchable.
  */
 const FINAL_STATUSES = new Set(["done", "searchable", "failed"]);
 
@@ -143,6 +147,10 @@ export async function orchestrateIngestion(
           stage: parsed.data.stage,
           attempts: parsed.data.attempts,
           errorCode: parsed.data.errorCode,
+          // Passed through rather than dropped: the workflow result is the only
+          // view the caller gets, and a projection that failed to build is exactly
+          // the kind of gap that becomes invisible if nobody carries it (ADR-0017).
+          graphPending: parsed.data.graphPending,
         };
       }
       // A malformed event is a bug, not a transient failure: stop.

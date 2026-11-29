@@ -86,6 +86,17 @@ export const IngestionStatusSchema = z.object({
   startedAt: z.string().datetime({ offset: true }).optional(),
   finishedAt: z.string().datetime({ offset: true }).optional(),
   stats: z.record(z.string(), z.unknown()).default({}),
+  /**
+   * §7.2 `graph_pending`: the document is searchable (vector + BM25) but its
+   * Neo4j projection is missing, so it contributes nothing to the graph channel
+   * (ADR-0017). Absent or false once stage 9 has written the projection.
+   */
+  graphPending: z.boolean().optional(),
+  /** Typed code (§7.4) of the last failed projection build; `graph_unavailable`
+   *  means Neo4j was down, `llm_invalid_output` means extraction was unusable.
+   *  The column is unconstrained `text`, so this is widened at the boundary the
+   *  same way `errorCode` is. */
+  graphErrorCode: z.enum(INGEST_ERROR_CODES).optional(),
 });
 export type IngestionStatus = z.infer<typeof IngestionStatusSchema>;
 

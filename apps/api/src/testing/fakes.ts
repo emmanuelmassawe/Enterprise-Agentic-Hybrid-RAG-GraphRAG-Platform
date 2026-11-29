@@ -178,6 +178,8 @@ class FakeDocumentStore implements DocumentStore {
       status: "pending_upload",
       isCurrent: false,
       embeddingSpaceId: input.embeddingSpaceId,
+      graphPending: false,
+      graphErrorCode: null,
     });
     return {
       documentId: input.documentId,
@@ -828,6 +830,12 @@ export function seedDocument(
     visibility?: DocumentVisibility;
     acl?: AclPrincipal[];
     status?: DocumentStatus;
+    /**
+     * Seeds §7.2's `graph_pending` state on the version: searchable, but with no
+     * Neo4j projection (ADR-0017). Tests assert the detail read reports the gap.
+     */
+    graphPending?: boolean;
+    graphErrorCode?: string | null;
     chunks?: Array<{
       id: string;
       text: string;
@@ -873,6 +881,8 @@ export function seedDocument(
     status: params.status ?? "ready",
     isCurrent: true,
     embeddingSpaceId: "space_1",
+    graphPending: params.graphPending ?? false,
+    graphErrorCode: params.graphErrorCode ?? null,
   });
   for (const [ordinal, chunk] of (params.chunks ?? []).entries()) {
     world.chunks.push({

@@ -936,6 +936,22 @@
                           "type": "object",
                           "additionalProperties": {},
                           "default": {}
+                        },
+                        "graphPending": {
+                          "type": "boolean"
+                        },
+                        "graphErrorCode": {
+                          "type": "string",
+                          "enum": [
+                            "needs_ocr",
+                            "corrupt_pdf",
+                            "too_large",
+                            "llm_rate_limited",
+                            "llm_invalid_output",
+                            "graph_unavailable",
+                            "llm_budget_exhausted",
+                            "internal"
+                          ]
                         }
                       },
                       "additionalProperties": false
@@ -1262,6 +1278,22 @@
                           "type": "object",
                           "additionalProperties": {},
                           "default": {}
+                        },
+                        "graphPending": {
+                          "type": "boolean"
+                        },
+                        "graphErrorCode": {
+                          "type": "string",
+                          "enum": [
+                            "needs_ocr",
+                            "corrupt_pdf",
+                            "too_large",
+                            "llm_rate_limited",
+                            "llm_invalid_output",
+                            "graph_unavailable",
+                            "llm_budget_exhausted",
+                            "internal"
+                          ]
                         }
                       },
                       "additionalProperties": false

@@ -80,6 +80,9 @@ export interface DocumentVersionsTable {
   is_current: Generated<boolean>;
   parse_report: Generated<Json>;
   embedding_space_id: string | null;
+  /** migration 0003 */
+  graph_pending: Generated<boolean>;
+  graph_error_code: string | null;
   created_at: Generated<Date>;
 }
 
