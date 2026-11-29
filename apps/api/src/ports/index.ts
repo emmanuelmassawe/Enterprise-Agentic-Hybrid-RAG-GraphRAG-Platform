@@ -118,8 +118,8 @@ export interface VectorIndex {
   /**
    * Filtered ANN over `chunks.embedding`. Filters (tenant, ACL, is_active,
    * quarantine) are applied INSIDE the query — never after — and the adapter
-   * sets `hnsw.iterative_scan = relaxed_order` so filtering does not wreck
-   * recall (§6.1).
+   * sets `hnsw.iterative_scan = relaxed_order` plus a scan-memory budget so
+   * filtering does not wreck recall (§6.1, ADR-0016).
    */
   search(params: {
     embedding: readonly number[];

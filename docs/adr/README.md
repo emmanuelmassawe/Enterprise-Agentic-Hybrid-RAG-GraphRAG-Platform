@@ -21,3 +21,4 @@ free number. Format: MADR-lite (Context / Decision / Consequences).
 | [0013](0013-pdf-parsing-without-the-ml-layout-engine.md) | PDF parsing via pymupdf4llm text path, ML layout engine disabled | Accepted |
 | [0014](0014-retrieval-filters-in-the-cache-key.md) | Retrieval filters are part of the retrieval-ids cache key | Accepted |
 | [0015](0015-eval-metrics-in-core-runner-deferred.md) | Eval metrics are pure core; the retrieval runner waits for a live corpus | Accepted |
+| [0016](0016-filtered-ann-iterative-scan-and-memory-budget.md) | Filtered ANN runs under `iterative_scan = relaxed_order` plus a scan-memory budget | Accepted |

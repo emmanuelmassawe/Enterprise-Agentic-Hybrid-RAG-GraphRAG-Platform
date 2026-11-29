@@ -14,6 +14,7 @@
 #   scripts/db-test.sh            # container mode (CI)
 #   DATABASE_URL=postgres://… scripts/db-test.sh
 #   PG_TEST_REUSE=1 scripts/db-test.sh && PG_TEST_REUSE=1 scripts/db-test.sh
+#   DB_TEST_SKIP_ANN=1 scripts/db-test.sh   # skip the ~2000-row ANN corpus
 set -euo pipefail
 
 OWNER_DB="${DATABASE_URL:-}"
@@ -21,6 +22,8 @@ CONTAINER="${PG_TEST_CONTAINER:-platform-pg-test}"
 IMAGE="${PG_TEST_IMAGE:-pgvector/pgvector:pg17}"
 APP_PASSWORD="${APP_DB_PASSWORD:-change-me-in-ci-only}"
 REUSE="${PG_TEST_REUSE:-0}"
+# The ANN corpus writes ~2000 rows; skip it on a database you do not own.
+SKIP_ANN="${DB_TEST_SKIP_ANN:-0}"
 MIGRATIONS_DIR="db/migrations"
 TESTS_DIR="db/tests"
 
@@ -98,5 +101,26 @@ run_owner -f - < "$TESTS_DIR/seed_two_tenants.sql"
 
 log "running RLS leakage tests as app_user"
 run_app -f - < "$TESTS_DIR/rls_leakage.sql"
+
+if [[ "$SKIP_ANN" == "1" ]]; then
+  log "skipping the filtered-ANN recall measurement (DB_TEST_SKIP_ANN=1)"
+else
+  # Seeding runs as the owner (which bypasses RLS) and measuring as app_user
+  # (NOBYPASSRLS): a superuser would measure an UNFILTERED scan and report a
+  # recall production never gets.
+  log "building the synthetic filtered-ANN corpus"
+  run_owner -f - < "$TESTS_DIR/ann_corpus_drop.sql"
+  run_owner -f - < "$TESTS_DIR/ann_corpus.sql"
+
+  log "measuring filtered ANN recall as app_user"
+  ann_rc=0
+  run_app -f - < "$TESTS_DIR/filtered_ann_recall.sql" || ann_rc=$?
+
+  # Always drop it, pass or fail: 2000 leftover chunks would starve the ANN
+  # assertion in rls_leakage.sql on the next run against the same database.
+  log "dropping the synthetic filtered-ANN corpus"
+  run_owner -f - < "$TESTS_DIR/ann_corpus_drop.sql"
+  [[ "$ann_rc" -eq 0 ]] || exit "$ann_rc"
+fi
 
 log "ALL DB TESTS PASSED"
