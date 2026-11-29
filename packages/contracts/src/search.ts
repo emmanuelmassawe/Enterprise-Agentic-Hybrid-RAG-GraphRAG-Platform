@@ -33,7 +33,12 @@ export const SearchHitSchema = z.object({
   documentTitle: z.string(),
   versionId: UuidSchema,
   ordinal: z.number().int().nonnegative(),
-  /** Fused RRF score (§8.3); comparable within a response only. */
+  /**
+   * The score that ranked this hit: the rerank score when a reranker scored it
+   * (§8.4), otherwise the fused RRF mass (§8.3). Comparable within a response
+   * only — never across adapters, and never against `earlyAbstainScore` unless
+   * it is a rerank score.
+   */
   score: z.number(),
   channels: z.array(z.enum(["vector", "bm25", "graph"])).min(1),
   /** ≤ 400 chars of the chunk, ACL-verified (§8.6). Omitted when not requested. */
@@ -51,6 +56,12 @@ export const SearchTimingsSchema = z.object({
   bm25Ms: z.number().int().nonnegative(),
   graphMs: z.number().int().nonnegative().optional(),
   fuseMs: z.number().int().nonnegative(),
+  /**
+   * §8.4 rerank budget. Optional because a deployment may run the noop reranker,
+   * and a reported 0 ms is indistinguishable from "not attempted" — an absent
+   * field is honest, a zero is not.
+   */
+  rerankMs: z.number().int().nonnegative().optional(),
   hydrateMs: z.number().int().nonnegative(),
 });
 export type SearchTimings = z.infer<typeof SearchTimingsSchema>;
@@ -63,6 +74,17 @@ export const SearchResponseSchema = z.object({
   corpusVersion: z.number().int().nonnegative(),
   cacheHit: z.boolean(),
   candidateCount: z.number().int().nonnegative(),
+  /**
+   * §8.4's early-abstain signal: true when the best reranked score fell below
+   * `τ_min` (`earlyAbstainScore`). `/v1/search` performs no synthesis, so the
+   * hits are still returned — this tells the caller (the Phase 3 agent) that
+   * answering from them would be "insufficient evidence", saving an LLM call.
+   *
+   * Absent, not false, when no reranker produced scores: "not measured" and
+   * "measured and weak" are different facts, and a default of `false` would
+   * silently claim evidence is adequate whenever the noop adapter is configured.
+   */
+  abstainSignal: z.boolean().optional(),
   timings: SearchTimingsSchema,
 });
 export type SearchResponse = z.infer<typeof SearchResponseSchema>;

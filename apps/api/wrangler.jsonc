@@ -13,7 +13,18 @@
     "R2_BUCKET": "platform-docs",
     "R2_PRESIGN_TTL_S": "900",
     "EMBED_DIMS": "768",
-    "LEXICAL_ADAPTER": "tsvector"
+    "LEXICAL_ADAPTER": "tsvector",
+    // §8.4. `noop` keeps the fused RRF order and makes reranking a no-op; flip to
+    // `workers_ai` once the AI binding below points at a real account. The model id
+    // stays a var, never a code default (§13 rule 4: model names rotate).
+    "RERANKER_ADAPTER": "noop",
+    "RERANK_MODEL": "@cf/baai/bge-reranker-base"
+    // GRAPH_API_URL / INTERNAL_JWT_SECRET / CF_ACCESS_CLIENT_ID /
+    // CF_ACCESS_CLIENT_SECRET are secrets + per-environment values, so they are
+    // set with `wrangler secret put` and terraform, not committed here (§5.4).
+    // Leaving GRAPH_API_URL unset is a supported configuration: search then runs
+    // without the graph channel and reports degraded:["graph"] for the routes
+    // that wanted one (§15.3 step 1).
   },
   // Explicit runaway-cost caps (§20.2).
   "limits": {
@@ -54,6 +65,10 @@
       }
     ]
   },
+  // Workers AI (§3.4): the BGE cross-encoder reranker runs here, in the same
+  // isolate as search, so the 300 ms rerank budget (§8.4) has no network hop
+  // inside it. Bound but unused while RERANKER_ADAPTER is "noop".
+  "ai": { "binding": "AI" },
   // Ingestion Workflow (§4.5 A.4): enqueue + waitForEvent('ingest-done').
   "workflows": [
     {

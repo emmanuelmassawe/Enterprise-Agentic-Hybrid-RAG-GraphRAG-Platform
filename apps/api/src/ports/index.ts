@@ -233,11 +233,15 @@ export interface LinkedEntity {
   type: string;
   name: string;
   /**
-   * How the link was made. Logged and used to damp weak links: a trigram hit on
-   * a short name ("IT", "May") is far less trustworthy than an embedding match,
-   * and §8.1 asks for hub-damped scoring rather than trusting every link.
+   * How the link was made, strongest evidence first. Logged and used to damp weak
+   * links: a trigram hit on a short name ("IT", "May") is far less trustworthy
+   * than an exact normalized-name match, and §8.1 asks for hub-damped scoring
+   * rather than trusting every link.
+   *
+   * `both` means the lexical and semantic matchers independently agreed, which is
+   * the case worth expanding to `hops=2`.
    */
-  matchedBy: "embedding" | "trigram" | "both";
+  matchedBy: "exact" | "trigram" | "embedding" | "both";
   /** 0..1 confidence from the linker, before hub damping. */
   score: number;
 }
@@ -450,6 +454,13 @@ export interface Backend {
   lexical: LexicalIndexFactory;
   hydrator: ChunkHydratorFactory;
   health: HealthStore;
+  /**
+   * Phase 2 graph channel (§8.1). Optional on the backend because a deployment
+   * without Neo4j still serves search — the route that wanted the graph channel
+   * records `degraded: ["graph"]` instead of failing (§15.3 step 1).
+   */
+  entities?: EntityLinkerFactory;
+  graph?: GraphIndexFactory;
 }
 
 // ---------------------------------------------------------------------------

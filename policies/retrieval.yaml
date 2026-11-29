@@ -8,6 +8,17 @@ fusionTopN: 40
 rerankTopK: 8
 maxContextTokens: 6000
 earlyAbstainScore: 0.15
+# §8.4: cross-encoders cap near 512 tokens per pair (§3.4) while a §7.2 chunk runs
+# to 800, so reranking sees `section_path` + the first N tokens, not full text.
+rerankViewTokens: 400
+# §8.4 MMR diversity. 1.0 is pure relevance (no diversity), 0.0 is pure spread.
+# 0.7 keeps the ordering dominated by relevance while still refusing to spend the
+# final top_k on near-duplicate chunks produced by the 10–15% chunk overlap.
+mmrLambda: 0.7
+# §8.1 graph channel: entity linking runs in Neon (embedding + trigram) before
+# graph-api is called at all, and `paths` is capped at 4 hops.
+entityLinkK: 10
+graphHops: 2
 # Gemini task type for the query side (agent.md §8.2 / §6.1). The document side
 # lives in ingestion.yaml; both must resolve to the SAME embedding_space row,
 # otherwise vectors are not comparable (§6.1 invariant).
@@ -34,8 +45,24 @@ timeouts:
   vectorMs: 500
   bm25Ms: 500
   graphMs: 400
+  rerankMs: 300
   hydrateMs: 300
   totalMs: 800
+
+# Circuit breakers (§15.2 rule 8, §16.2 "circuit breakers on every outbound
+# call"). Without one, a dependency that exceeds its timeout makes EVERY request
+# pay the full timeout before degrading — a 400 ms graph outage would consume half
+# the §15.5 p95 < 800 ms budget on every query. After `failureThreshold`
+# consecutive failures the dependency is skipped for `coolDownMs`, then a single
+# probe decides. A skip is recorded in `degraded[]` like any other drop (§15.3),
+# never silent.
+breakers:
+  graph:
+    failureThreshold: 3
+    coolDownMs: 30000
+  rerank:
+    failureThreshold: 3
+    coolDownMs: 30000
 
 # Cache TTLs (§8.5). Values are ids/scores only — never text (§4.4 rule 5).
 cache:
