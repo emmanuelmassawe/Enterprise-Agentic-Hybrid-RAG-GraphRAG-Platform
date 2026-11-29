@@ -9,27 +9,26 @@
 --
 -- with `hnsw.iterative_scan = relaxed_order` set inside the same transaction.
 -- pgvector applies filters AFTER the index scan, so with the default
--- `hnsw.ef_search = 40` a predicate that matches 10% of the table yields ~4
--- candidates and the LIMIT cannot even be filled. That is the recall loss
--- §16.3 asks us to test for, and exactly what pgvector's own "Multitenancy"
--- section warns about when tenants share one approximate index.
+-- `hnsw.ef_search = 40` a predicate matching ~10% of the table yields ~4
+-- candidates and the LIMIT cannot even be filled. This measures that, using the
+-- corpus ann_corpus.sql builds (200 chunks for the querying tenant, 1800 for
+-- another), and asserts:
 --
--- This builds a synthetic two-tenant corpus in which the querying tenant owns
--- 10% of the rows, then measures recall@10 against a brute-force exact ranking
--- with the setting OFF and ON, asserting:
 --   * the ANN plan really uses `chunks_embedding_hnsw` — otherwise the numbers
 --     are an exact scan in disguise and prove nothing;
 --   * with `relaxed_order` the LIMIT is always filled (k rows);
---   * recall@10 with it is >= 0.8 and never worse than without it;
---   * no returned id belongs to the other tenant — checked from a session that
---     CAN see that tenant, so RLS cannot hide a leak from the assertion.
+--   * recall@k against a brute-force exact ranking is >= 0.8, and never worse
+--     than with iterative scans off;
+--   * no id from the other tenant comes back — checked from a session scoped to
+--     THAT tenant, so RLS cannot hide a leak from the assertion.
 --
--- The corpus is deleted at the end (including when an assertion fails) so it
--- cannot disturb seed_two_tenants.sql / rls_leakage.sql on a second run.
+-- MUST be run as `app_user` (NOBYPASSRLS), not as the owner: a superuser
+-- bypasses RLS whatever FORCE says, which would measure an unfiltered scan and
+-- report a perfect recall that production never gets. The file asserts the role
+-- is neither superuser nor BYPASSRLS, and that RLS really is biting, before it
+-- measures anything.
 --
--- Run as the database OWNER: app_user has no INSERT on `tenants`, and because
--- 0001 sets FORCE ROW LEVEL SECURITY the owner is filtered exactly like
--- app_user — which this file asserts up front rather than assumes.
+-- The corpus is dropped by scripts/db-test.sh afterwards, pass or fail.
 \set ON_ERROR_STOP on
 
 DO $test$
@@ -37,11 +36,7 @@ DECLARE
   tenant_c   constant uuid := '33333333-0000-4000-8000-00000000000c';
   tenant_d   constant uuid := '44444444-0000-4000-8000-00000000000d';
   user_c     constant uuid := '33333333-0000-4000-8000-0000000000c1';
-  user_d     constant uuid := '44444444-0000-4000-8000-0000000000d1';
-  docs_c     constant int  := 20;   -- 20 x 10 = 200 rows for the querying tenant
-  docs_d     constant int  := 180;  -- 180 x 10 = 1800 rows for the other tenant
-  restricted constant int  := 5;    -- of tenant C's docs, readable via document_acl
-  per_doc    constant int  := 10;
+  expected_c constant int  := 200;  -- 20 documents x 10 chunks, all readable
   k          constant int  := 10;
   query_runs constant int  := 5;
   dims       constant int  := 768;  -- §6.1 halfvec(768)
@@ -52,9 +47,9 @@ DECLARE
   plan_text  text;
   vec        text;
   ext        text;
-  t          record;
   rec        record;
   prow       record;
+  role_flags record;
   exact_ids  uuid[];
   ann_off    uuid[];
   ann_on     uuid[];
@@ -65,7 +60,17 @@ DECLARE
   n          bigint;
   run        int;
 BEGIN
-  -- 0. Iterative scans need pgvector 0.8.0+ (§6.1 pins "pgvector >= 0.8").
+  -- 0. This measurement is only meaningful for a role RLS actually applies to.
+  SELECT rolname, rolsuper, rolbypassrls INTO role_flags
+    FROM pg_roles WHERE rolname = current_user;
+  IF role_flags.rolsuper OR role_flags.rolbypassrls THEN
+    RAISE EXCEPTION 'ANN RECALL: % bypasses RLS (superuser=%, bypassrls=%) — run this as app_user',
+      role_flags.rolname, role_flags.rolsuper, role_flags.rolbypassrls;
+  END IF;
+
+  -- 1. Iterative scans need pgvector 0.8.0+ (§6.1 pins "pgvector >= 0.8"). The
+  --    adapter swallows an unknown-GUC error on purpose, so nothing else would
+  --    tell us the mechanism silently stopped existing.
   SELECT split_part(extversion, '-', 1) INTO ext
     FROM pg_extension WHERE extname = 'vector';
   IF ext IS NULL THEN
@@ -75,73 +80,14 @@ BEGIN
     RAISE EXCEPTION 'ANN RECALL: pgvector % has no hnsw.iterative_scan (need 0.8.0+)', ext;
   END IF;
 
-  -- 1. Start clean. Deleting a tenant row cascades to its users, documents,
-  --    versions, ACLs and chunks; the GUC has to match the row being deleted,
-  --    because FORCE ROW LEVEL SECURITY applies to the owner too.
   PERFORM set_config('app.tenant_id', tenant_c::text, false);
-  DELETE FROM tenants WHERE id = tenant_c;
-  PERFORM set_config('app.tenant_id', tenant_d::text, false);
-  DELETE FROM tenants WHERE id = tenant_d;
 
-  PERFORM setseed(0.42);  -- reproducible corpus (the HNSW build is not, and
-                          -- that is fine: the assertions have margins)
-
-  FOR t IN SELECT * FROM (VALUES
-        (tenant_c, 'c', docs_c, user_c),
-        (tenant_d, 'd', docs_d, user_d)) AS v(tid, tag, docs, uid)
-  LOOP
-    PERFORM set_config('app.tenant_id', t.tid::text, false);
-
-    INSERT INTO tenants (id, external_org_id, name, plan)
-    VALUES (t.tid, 'org_ann_' || t.tag, 'ANN corpus tenant ' || upper(t.tag), 'pro');
-
-    INSERT INTO users (id, tenant_id, email, role)
-    VALUES (t.uid, t.tid, 'ann-' || t.tag || '@tenant-' || t.tag || '.test', 'admin');
-
-    INSERT INTO documents (id, tenant_id, title, visibility, status, created_by)
-    SELECT md5('ann-' || t.tag || '-doc-' || g)::uuid, t.tid,
-           'ANN corpus ' || upper(t.tag) || ' doc ' || g,
-           CASE WHEN t.tag = 'c' AND g <= restricted THEN 'restricted' ELSE 'tenant' END,
-           'ready', t.uid
-      FROM generate_series(1, t.docs) g;
-
-    INSERT INTO document_versions (id, document_id, tenant_id, version, r2_key,
-                                   sha256, size_bytes, page_count, status, is_current)
-    SELECT md5('ann-' || t.tag || '-ver-' || g)::uuid,
-           md5('ann-' || t.tag || '-doc-' || g)::uuid, t.tid, 1,
-           'tenants/ann-' || t.tag || '/documents/' || g || '/v1/original.pdf',
-           'sha-ann-' || t.tag || '-' || g, 2048, per_doc, 'ready', true
-      FROM generate_series(1, t.docs) g;
-
-    -- A mixed-visibility corpus, so the ACL EXISTS branch is exercised too.
-    IF t.tag = 'c' THEN
-      INSERT INTO document_acl (document_id, tenant_id, principal_type, principal_id)
-      SELECT md5('ann-c-doc-' || g)::uuid, t.tid, 'user', t.uid::text
-        FROM generate_series(1, restricted) g;
-    END IF;
-
-    INSERT INTO chunks (tenant_id, document_id, version_id, ordinal, page_start,
-                        page_end, section_path, text, token_count, content_hash,
-                        is_active, flags, embedding)
-    SELECT t.tid,
-           md5('ann-' || t.tag || '-doc-' || g)::uuid,
-           md5('ann-' || t.tag || '-ver-' || g)::uuid,
-           s.n, s.n + 1, s.n + 1, 'H2 §' || s.n,
-           'synthetic ann corpus chunk ' || s.n || ' of ' || upper(t.tag) || ' doc ' || g,
-           8, 'ann-' || t.tag || '-' || g || '-' || s.n, true, '{}',
-           ('[' || (SELECT string_agg(((random() * 2) - 1)::text, ',' ORDER BY ord)
-                      FROM generate_series(1, dims) ord) || ']')::halfvec(768)
-      FROM generate_series(1, t.docs) g
-     CROSS JOIN generate_series(0, per_doc - 1) s(n);
-  END LOOP;
-
-  -- 2. Prove RLS is really filtering this session, otherwise the "filtered" in
-  --    filtered-ANN is not being measured at all.
-  PERFORM set_config('app.tenant_id', tenant_c::text, false);
+  -- 2. Prove RLS is filtering this session: the corpus has 2000 chunks and the
+  --    querying tenant may see 200 of them.
   SELECT count(*) INTO n FROM chunks;
-  IF n <> docs_c * per_doc THEN
-    RAISE EXCEPTION 'ANN RECALL: % saw % chunks, expected the % of tenant C — FORCE ROW LEVEL SECURITY is not applying',
-      current_user, n, docs_c * per_doc;
+  IF n <> expected_c THEN
+    RAISE EXCEPTION 'ANN RECALL: % sees % chunks while scoped to tenant C, expected % — RLS is not filtering, so nothing below is a FILTERED ANN measurement',
+      current_user, n, expected_c;
   END IF;
 
   -- 3. The production query shape, verbatim (same joins, same predicates).
@@ -223,7 +169,7 @@ BEGIN
     recall_off := recall_off + (overlap::numeric / k);
 
     -- 3d. Cross-tenant leakage through the index path. Checked while scoped to
-    --     tenant D, the one session where a leaked id would be visible.
+    --     tenant D — the one session in which a leaked id would be visible.
     PERFORM set_config('app.tenant_id', tenant_d::text, false);
     SELECT count(*) INTO leaked FROM chunks
      WHERE id = ANY(ann_on) OR id = ANY(ann_off);
@@ -246,20 +192,15 @@ BEGIN
       round(recall_on, 3), round(recall_off, 3));
   END IF;
 
-  RAISE NOTICE 'filtered ANN recall@%: iterative_scan off = %, relaxed_order = % (querying tenant owns % of % rows)',
-    k, round(recall_off, 3), round(recall_on, 3), docs_c * per_doc, (docs_c + docs_d) * per_doc;
-
-  -- 4. Leave the database exactly as it was, THEN report — so a failure does not
-  --    also leave 2000 synthetic chunks behind for the next run.
   EXECUTE 'RESET enable_seqscan';
   EXECUTE 'RESET enable_indexscan';
   EXECUTE 'RESET enable_bitmapscan';
   EXECUTE 'RESET hnsw.ef_search';
   EXECUTE 'RESET hnsw.iterative_scan';
-  DELETE FROM tenants WHERE id = tenant_c;
-  PERFORM set_config('app.tenant_id', tenant_d::text, false);
-  DELETE FROM tenants WHERE id = tenant_d;
   PERFORM set_config('app.tenant_id', '', false);
+
+  RAISE NOTICE 'filtered ANN recall@% over % queries: iterative_scan off = %, relaxed_order = % (tenant C owns % of 2000 chunks, pgvector %)',
+    k, query_runs, round(recall_off, 3), round(recall_on, 3), expected_c, ext;
 
   IF cardinality(failures) > 0 THEN
     RAISE EXCEPTION 'FILTERED ANN RECALL FAILED: %', array_to_string(failures, ' | ');
