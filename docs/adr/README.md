@@ -1,0 +1,17 @@
+# Architecture Decision Records
+
+Numbering follows agent.md (v1.3): ADR-0004…0009 are referenced by name in
+the spec and are reserved for those decisions. New decisions get the next
+free number. Format: MADR-lite (Context / Decision / Consequences).
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0001](0001-auth-provider-clerk.md) | Auth provider: Clerk behind AuthProvider port | Accepted (default; §22 blocking #1 — owner may reverse) |
+| [0002](0002-python-runtime-versions.md) | Python runtime: code targets 3.11+, images ship 3.12 | Accepted |
+| [0003](0003-contracts-first-openapi.md) | Contracts-first: Zod schemas generate OpenAPI | Accepted |
+| [0004](0004-single-oracle-vm.md) | Single Oracle VM, no L7 load balancer in v1 | Accepted (Locked, §2) |
+| [0005](0005-bm25-inside-neon.md) | BM25 inside Neon via LexicalIndex port | Proposed — spike in Phase 1 |
+| [0006](0006-modular-monolith-two-processes.md) | Modular monolith: one Python codebase, two processes | Accepted (Locked, §2) |
+| [0007](0007-cloudflare-queues-workflows.md) | Cloudflare Queues + Workflows for orchestration | Accepted (Locked, §2) |
+| [0008](0008-queues-delivery-spike.md) | Queues delivery-mode spike (pull consumer semantics) | Proposed — spike in Phase 1 |
+| [0009](0009-vercel-direct-to-gateway.md) | Vercel static console calls gateway directly | Accepted (Locked, §2) |

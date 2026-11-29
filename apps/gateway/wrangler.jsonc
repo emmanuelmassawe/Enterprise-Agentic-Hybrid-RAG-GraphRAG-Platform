@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "platform-gateway",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "compatibility_flags": [],
+  // Service binding to the private api Worker (agent.md §5.1). The api
+  // Worker has no routes and workers_dev=false — this binding is the only
+  // way in.
+  "services": [
+    {
+      "binding": "API",
+      "service": "platform-api"
+    }
+  ],
+  // Kill-switch flags (global_disabled, tenant_disabled:{id}). Replace the
+  // placeholder id with the real KV namespace id before deploy.
+  "kv_namespaces": [
+    {
+      "binding": "FLAGS",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  // Coarse per-key abuse control (agent.md §5.1 step 4). Counts are local
+  // to a Cloudflare location — a backstop, not billing-grade enforcement.
+  // The TenantBudget Durable Object (Phase 5) is the strong check.
+  "ratelimits": [
+    {
+      "binding": "RATE_LIMITER",
+      "name": "gateway-rl",
+      "period": 10,
+      "limit": 100
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "dev",
+    "CORS_ALLOWED_ORIGINS": "http://localhost:5173"
+  }
+}

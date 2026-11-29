@@ -1,0 +1,31 @@
+# Human-in-the-loop risk tiers (agent.md §9.5). Policy engine assigns tiers;
+# the model never decides its own approval tier.
+version: 1
+tiers:
+  - tier: T0
+    requiresApproval: false
+    requiresSecondApprover: false
+    requiresStepUpAuth: false
+    expiryHours: 24
+  - tier: T1
+    requiresApproval: false
+    requiresSecondApprover: false
+    requiresStepUpAuth: false
+    expiryHours: 24
+  - tier: T2
+    requiresApproval: true
+    requiresSecondApprover: false
+    requiresStepUpAuth: false
+    expiryHours: 24
+  - tier: T3
+    requiresApproval: true
+    requiresSecondApprover: true
+    requiresStepUpAuth: true
+    expiryHours: 4
+escalation:
+  guardFlag: true
+  injectionSuspected: true
+  firstTimeRecipient: true
+  externalDomain: true
+  bulkThreshold: 10
+  lowConfidence: true

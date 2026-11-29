@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "retrieval",
+  "type": "object",
+  "required": [
+    "version",
+    "vectorK",
+    "bm25K",
+    "graphK",
+    "rrfK",
+    "fusionTopN",
+    "rerankTopK",
+    "maxContextTokens",
+    "earlyAbstainScore",
+    "routeWeights"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "number" },
+    "vectorK": { "type": "number", "minimum": 1 },
+    "bm25K": { "type": "number", "minimum": 1 },
+    "graphK": { "type": "number", "minimum": 0 },
+    "rrfK": { "type": "number", "minimum": 1 },
+    "fusionTopN": { "type": "number", "minimum": 1 },
+    "rerankTopK": { "type": "number", "minimum": 1 },
+    "maxContextTokens": { "type": "number", "minimum": 1 },
+    "earlyAbstainScore": { "type": "number", "minimum": 0, "maximum": 1 },
+    "routeWeights": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["vector", "bm25", "graph"],
+        "additionalProperties": false,
+        "properties": {
+          "vector": { "type": "number", "minimum": 0 },
+          "bm25": { "type": "number", "minimum": 0 },
+          "graph": { "type": "number", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

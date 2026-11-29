@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "plans",
+  "type": "object",
+  "required": ["version", "plans"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "number" },
+    "plans": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "limits"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "limits": {
+            "type": "object",
+            "required": [
+              "queriesPerMinute",
+              "tokensPerDay",
+              "documents",
+              "storageBytes",
+              "concurrentIngestions",
+              "features"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "queriesPerMinute": { "type": "number", "minimum": 0 },
+              "tokensPerDay": { "type": "number", "minimum": 0 },
+              "documents": { "type": "number", "minimum": 0 },
+              "storageBytes": { "type": "number", "minimum": 0 },
+              "concurrentIngestions": { "type": "number", "minimum": 0 },
+              "features": {
+                "type": "object",
+                "required": ["graph", "rerank", "strictGuard"],
+                "additionalProperties": false,
+                "properties": {
+                  "graph": { "type": "boolean" },
+                  "rerank": { "type": "boolean" },
+                  "strictGuard": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# Email policy (agent.md §9.5, §22 #11). Tenant-domain allow-list + T2
+# approval by default. Empty allowedDomains = tenant's own domains only.
+version: 1
+requireApproval: true
+allowedDomains: []
+maxRecipientsPerEmail: 10
+maxEmailsPerDayPerTenant: 100

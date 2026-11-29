@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "plans": [
+    {
+      "name": "free",
+      "limits": {
+        "queriesPerMinute": 10,
+        "tokensPerDay": 50000,
+        "documents": 50,
+        "storageBytes": 1073741824,
+        "concurrentIngestions": 1,
+        "features": {
+          "graph": false,
+          "rerank": false,
+          "strictGuard": false
+        }
+      }
+    },
+    {
+      "name": "pro",
+      "limits": {
+        "queriesPerMinute": 120,
+        "tokensPerDay": 2000000,
+        "documents": 2000,
+        "storageBytes": 21474836480,
+        "concurrentIngestions": 4,
+        "features": {
+          "graph": true,
+          "rerank": true,
+          "strictGuard": true
+        }
+      }
+    },
+    {
+      "name": "enterprise",
+      "limits": {
+        "queriesPerMinute": 600,
+        "tokensPerDay": 20000000,
+        "documents": 20000,
+        "storageBytes": 214748364800,
+        "concurrentIngestions": 16,
+        "features": {
+          "graph": true,
+          "rerank": true,
+          "strictGuard": true
+        }
+      }
+    }
+  ]
+}

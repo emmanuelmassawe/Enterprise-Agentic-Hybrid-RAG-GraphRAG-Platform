@@ -1,0 +1,7 @@
+# dbmate — forward-only migrations against Neon (agent.md §6.1).
+# DATABASE_URL comes from the environment; never hardcode credentials.
+migrations_dir: db/migrations
+migrations_table: schema_migrations
+no_dump_schema: true
+wait: true
+wait_timeout: 60s
