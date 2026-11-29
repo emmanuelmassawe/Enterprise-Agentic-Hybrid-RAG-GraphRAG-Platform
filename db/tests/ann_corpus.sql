@@ -144,6 +144,17 @@ BEGIN
     built, docs_c * per_doc, clusters, docs_d * per_doc;
 END $seed$;
 
+-- Rebuild the vector index from scratch over exactly the rows now live. CI runs
+-- this script twice against the SAME database (the "migrations must be
+-- idempotent" step): the first run inserts 2000 chunks and then ann_corpus_drop
+-- deletes them, which leaves ~2000 DEAD elements in the HNSW graph. pgvector's
+-- iterative scan counts dead tuples against its scan budget, so the second run
+-- would measure a half-dead index and could starve — a non-deterministic failure
+-- that has nothing to do with the recall under test. REINDEX gives both runs the
+-- same clean, freshly-built graph (it also re-rolls the random element levels,
+-- but over well-separated clusters the build is stable). Run as owner.
+REINDEX INDEX chunks_embedding_hnsw;
+
 -- Real planner statistics. Without them every predicate estimates rows=1 and the
 -- planner prefers an exact sort over the vector index for reasons that have
 -- nothing to do with what this test measures (that was the second CI failure).
