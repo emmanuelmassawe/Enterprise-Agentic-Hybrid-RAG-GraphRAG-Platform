@@ -20,3 +20,4 @@ free number. Format: MADR-lite (Context / Decision / Consequences).
 | [0012](0012-webhook-transport-now-handlers-in-phase-4.md) | Webhook transport in Phase 1; handlers + system role in Phase 4 | Accepted |
 | [0013](0013-pdf-parsing-without-the-ml-layout-engine.md) | PDF parsing via pymupdf4llm text path, ML layout engine disabled | Accepted |
 | [0014](0014-retrieval-filters-in-the-cache-key.md) | Retrieval filters are part of the retrieval-ids cache key | Accepted |
+| [0015](0015-eval-metrics-in-core-runner-deferred.md) | Eval metrics are pure core; the retrieval runner waits for a live corpus | Accepted |
