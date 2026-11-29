@@ -32,6 +32,30 @@ BEGIN
   RAISE NOTICE 'read isolation: OK';
 END $$;
 
+-- 1b. Retrieval isolation (§8.1): the two channels that answer a query — chunk
+--     ANN and entity name lookup — must both be tenant-scoped. All seeded rows
+--     share one vector and both tenants own 'refund window', so a missing
+--     predicate shows up as three rows where two are allowed.
+DO $$
+DECLARE n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM (
+    SELECT id FROM chunks
+     WHERE is_active
+     ORDER BY embedding <=> ('[' || rtrim(repeat('0.01,', 768), ',') || ']')::halfvec(768)
+     LIMIT 40
+  ) ann;
+  IF n <> 2 THEN
+    RAISE EXCEPTION 'RLS LEAK: vector search returned % chunk rows, expected the 2 tenant-A rows', n;
+  END IF;
+
+  SELECT count(*) INTO n FROM entities WHERE name_norm = 'refund window';
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'RLS LEAK: entity name lookup returned % rows, expected 1', n;
+  END IF;
+  RAISE NOTICE 'retrieval isolation (ANN + entity name): OK';
+END $$;
+
 -- 2. Write isolation: inserting a Tenant B row while scoped to A must fail.
 DO $$
 BEGIN

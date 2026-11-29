@@ -4,6 +4,7 @@
 -- Idempotent: DELETEs its own rows first.
 BEGIN;
 
+DELETE FROM entities    WHERE tenant_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222');
 DELETE FROM chunks      WHERE tenant_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222');
 DELETE FROM usage_events WHERE tenant_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222');
 DELETE FROM audit_log   WHERE tenant_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222');
@@ -58,6 +59,22 @@ INSERT INTO ingestion_jobs (tenant_id, version_id, kind, stage, status) VALUES
 INSERT INTO usage_events (tenant_id, kind, provider, model, units, cost_micro_usd, event_id) VALUES
   ('11111111-1111-4111-8111-111111111111', 'embedding', 'gemini', 'text-embedding-001', 14, 5, 'evt_a_1'),
   ('22222222-2222-4222-8222-222222222222', 'embedding', 'gemini', 'text-embedding-001', 12, 5, 'evt_b_1');
+
+-- Entities (§6.1). Both tenants own an entity with the SAME canonical name and
+-- name_norm on purpose: an entity lookup that forgets the tenant predicate
+-- merges them, which is exactly what rls_leakage.sql asserts against.
+INSERT INTO entities (id, tenant_id, type, canonical_name, name_norm, aliases, description, embedding_space_id) VALUES
+  ('abcdabcd-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'policy', 'Refund window', 'refund window', '{refunds,refund policy}', 'Pro plan refund terms', 'cccccccc-0000-4000-8000-000000000001'),
+  ('abcdabcd-0000-4000-8000-000000000002', '11111111-1111-4111-8111-111111111111', 'person', 'Aino Kimaro', 'aino kimaro', '{a. kimaro}', 'Tenant A support lead', 'cccccccc-0000-4000-8000-000000000001'),
+  ('abcdabcd-0000-4000-8000-000000000003', '22222222-2222-4222-8222-222222222222', 'policy', 'Refund window', 'refund window', '{refunds}', 'Tenant B roadmap item', 'cccccccc-0000-4000-8000-000000000001');
+
+-- Every seeded row carries the SAME 768-dim vector, so an ANN scan that forgets
+-- the tenant predicate returns three rows instead of two. Writing them also
+-- proves the HNSW halfvec_cosine_ops indexes accept inserts (§6.1).
+UPDATE chunks   SET embedding = ('[' || rtrim(repeat('0.01,', 768), ',') || ']')::halfvec(768)
+ WHERE tenant_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222');
+UPDATE entities SET embedding = ('[' || rtrim(repeat('0.01,', 768), ',') || ']')::halfvec(768)
+ WHERE tenant_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222');
 
 INSERT INTO audit_log (tenant_id, actor, action, target_type, target_id) VALUES
   ('11111111-1111-4111-8111-111111111111', 'user_a1', 'document.upload', 'document', 'dddddddd-0000-4000-8000-000000000001'),
