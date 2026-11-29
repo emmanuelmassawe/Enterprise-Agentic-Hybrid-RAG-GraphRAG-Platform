@@ -4,19 +4,29 @@
 -- pgvector's "Multitenancy" note warns about. Tenant C (the one that queries)
 -- owns 200 chunks in 20 clusters; tenant D owns 1800.
 --
--- VECTOR SHAPE — clustered and adversarial, and both words are deliberate:
---   * tenant C: cluster m lives on axis m, and chunk p of that cluster is
---     `e_m + 0.8^p * e_(21 + 10m + p)`. Against the query `e_m` the ten
---     distances are `1 - 1/sqrt(1 + 0.8^2p)` = 0.293 … 0.009 — distinct, and
---     orders of magnitude above halfvec's ~1e-4 precision, so the exact top-10
---     is unambiguous. Every OTHER tenant-C cluster is orthogonal (distance 1.0).
---   * tenant D: 90 chunks per cluster, `e_m + x * e_(401 + i%300)` with x from
---     0.020 to 0.091, i.e. distances 0.0002 … 0.0041. All 1800 of them are
---     therefore STRICTLY NEARER to the query than any tenant-C row (0.009),
---     while being invisible to the filter. That is the honest multitenant case:
---     another tenant's similar documents crowd yours out of the index scan, so
---     with ef_search=40 the scan hands the executor 40 rows the tenant filter
---     rejects and `LIMIT 10` comes back EMPTY unless iterative scans continue.
+-- VECTOR SHAPE — clustered, collinear within a cluster, and adversarial across
+-- tenants. All three properties are deliberate:
+--   * Both tenants put cluster m on the SAME two axes: primary axis m and
+--     secondary axis 400+m. Every row of cluster m therefore lives in one 2-D
+--     subspace spanned by {e_m, e_(400+m)}, which keeps the HNSW graph for that
+--     cluster strongly connected. (An earlier version gave C and D different
+--     secondary axes; the search then entered D's dense cluster and its
+--     `discarded` heap drained before it ever bridged to C's rows, so 2 of 5
+--     queries returned ZERO results even with iterative scans on.)
+--   * tenant C (queries, 10 per cluster): `e_m + (0.12 + 0.03p) * e_(400+m)`,
+--     p = 0..9. Against the query `e_m` the ten distances are
+--     `1 - 1/sqrt(1 + v^2)` = 0.0072 … 0.0721 — distinct and orders of
+--     magnitude above halfvec's ~1e-4 precision, so the exact top-10 is
+--     unambiguous. Every OTHER tenant-C cluster is orthogonal (distance 1.0).
+--   * tenant D (crowd, 90 per cluster): `e_m + (0.02 + 0.0007j) * e_(400+m)`,
+--     j = 0..89, i.e. distances 0.0002 … 0.0034 — ALL strictly nearer to the
+--     query than any tenant-C row (0.0072), and all invisible to the filter.
+--     This is the honest multitenant case: another tenant's similar documents
+--     crowd yours out of the index scan, so with ef_search=40 the scan hands the
+--     executor 40 rows the tenant filter rejects and `LIMIT 10` comes back EMPTY
+--     unless iterative scans continue past them. Because C and D are collinear,
+--     the iterative scan walks straight from the D crowd into C's rows instead
+--     of draining, which is exactly the recovery §16.3 asks us to prove.
 --
 -- Uniform random vectors would not work at all: in 768 dims every random pair
 -- is near-orthogonal, so all cosine distances land within ~0.04 of 1.0 and
@@ -94,8 +104,8 @@ BEGIN
         FROM generate_series(1, t.docs) g
        CROSS JOIN generate_series(0, per_doc - 1) s(n)
        CROSS JOIN LATERAL (SELECT g AS axis,
-                                  21 + ((g * per_doc + s.n) % 700) AS axis2,
-                                  power(0.8::numeric, s.n) AS off) cv;
+                                  400 + g AS axis2,
+                                  0.12 + (0.03 * s.n)::numeric AS off) cv;
     ELSE
       -- 90 rows per cluster, every one nearer to the query than any tenant-C
       -- row, and none of them readable by tenant C.
@@ -118,9 +128,11 @@ BEGIN
         FROM generate_series(1, t.docs) g
        CROSS JOIN generate_series(0, per_doc - 1) s(n)
        CROSS JOIN LATERAL (SELECT ((g - 1) * per_doc) + s.n AS i) idx
-       CROSS JOIN LATERAL (SELECT 1 + (idx.i % clusters) AS axis,
-                                  401 + (idx.i % 300) AS axis2,
-                                  0.02 + (0.0008 * (idx.i / clusters))::numeric AS off) dv;
+       CROSS JOIN LATERAL (SELECT idx.i % clusters AS c,
+                                  idx.i / clusters AS j) cj
+       CROSS JOIN LATERAL (SELECT 1 + cj.c AS axis,
+                                  401 + cj.c AS axis2,
+                                  0.02 + (0.0007 * cj.j)::numeric AS off) dv;
     END IF;
   END LOOP;
 

@@ -22,19 +22,22 @@
 --   * with `relaxed_order` the LIMIT is always filled (k rows) and recall@k
 --     is >= 0.8, while WITHOUT it the scan cannot fill the LIMIT and scores
 --     strictly worse — the failure mode the setting exists to prevent;
---   * the production configuration also beats iterative scans at the DEFAULT
---     memory budget. An iterative scan loads every element it visits into
+--   * raising `hnsw.scan_mem_multiplier` (which the adapter now does) never
+--     HURTS recall. An iterative scan loads every element it visits into
 --     `work_mem x hnsw.scan_mem_multiplier`; a 768-dim halfvec element costs
---     ~2 KB, so the default budget of 1 x 4 MB runs out after roughly two
---     thousand tuples and the scan stops with the answer unfound. Measured here
---     before `scan_mem_multiplier` was raised in the adapter: recall@10 was 0 for
---     four of five queries. See ADR-0016;
+--     ~2 KB, so at a large corpus the default 1 x 4 MB budget runs out after
+--     roughly two thousand tuples and the scan stops with the answer unfound.
+--     At THIS corpus (2000 rows, ~3 MB) the whole index fits in the default
+--     budget, so the multiplier-1 and multiplier-8 arms measure the same thing;
+--     the default-memory arm is a control that pins the multiplier as headroom
+--     for production scale, not a second failure mode here. See ADR-0016;
 --   * no id from the other tenant comes back — checked from a session scoped to
 --     THAT tenant, so RLS cannot hide a leak from the assertion.
 --
--- Queries are the cluster axes `e_m`, so the exact top-10 is the ten chunks of
--- cluster m at distances 0.009…0.293 — unambiguous under halfvec's ~1e-4
--- precision (see ann_corpus.sql for why uniform random vectors cannot be used).
+-- Queries are the cluster axes `e_m`, so the exact top-10 is the ten tenant-C
+-- chunks of cluster m at distances 0.0072…0.0721 — unambiguous under halfvec's
+-- ~1e-4 precision (see ann_corpus.sql for why uniform random vectors cannot be
+-- used, and why C and D share a 2-D subspace per cluster).
 --
 -- `enable_sort = off` during the ANN phases: at 2000 rows Postgres would rather
 -- sort the filtered set exactly than walk the index, which measures nothing
@@ -163,8 +166,10 @@ BEGIN
       ann_off := ann_off || rec.id;
     END LOOP;
 
-    -- 3c. Iterative scan ON, but at the default memory budget: it runs out of
-    --     work_mem long before it has visited enough of the index.
+    -- 3c. Iterative scan ON at the DEFAULT memory budget — a control. At this
+    --     corpus size the whole index fits in 1 x work_mem, so this measures the
+    --     same recall as the production arm; the assertion below only requires
+    --     that raising the multiplier never makes it worse (see ADR-0016).
     EXECUTE 'SET hnsw.iterative_scan = relaxed_order';
     ann_mem := '{}'::uuid[];
     FOR rec IN EXECUTE ann_sql USING tenant_c, principals, vec, k LOOP
