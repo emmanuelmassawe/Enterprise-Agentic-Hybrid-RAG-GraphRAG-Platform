@@ -25,8 +25,13 @@ RUN pip install --no-cache-dir \
 
 COPY services/ingest-graph/src/ ./src/
 COPY policies/ ./policies/
+# The closed Cypher catalog travels with the image, exactly like policies/*.yaml:
+# it is data that both runtimes read, and a graph-api that boots without it would
+# answer every retrieval with an empty result (§12.3 rule 3, §17 rule 4).
+COPY graph/ ./graph/
 ENV PYTHONPATH=/app/src \
-    POLICIES_DIR=/app/policies
+    POLICIES_DIR=/app/policies \
+    GRAPH_DIR=/app/graph
 
 # Non-root user (agent.md §20.1).
 RUN useradd --system --no-create-home appuser

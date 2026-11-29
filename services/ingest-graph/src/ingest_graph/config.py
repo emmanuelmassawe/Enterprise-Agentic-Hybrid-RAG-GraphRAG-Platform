@@ -24,6 +24,31 @@ class Settings(BaseSettings):
     embed_model: str | None = None
     embed_dims: int = 768
 
+    # AI Gateway caching for deterministic LLM steps (§3.4, §13.1). The header
+    # NAME is config because the spec flags it as unverified; ADR-0017 records the
+    # open question. ttl 0 means "do not ask the gateway to cache".
+    gateway_cache_key_header: str = "cf-aig-cache-key"
+    gateway_cache_ttl_s: int = 0
+
+    # Extraction (§7.2 stage 7). Caps, not targets: an uncapped list is how one
+    # runaway generation becomes a runaway graph (§20.2).
+    extract_batch_size: int = 8
+    extract_max_entities: int = 24
+    extract_max_relations: int = 24
+    extract_min_confidence: float = 0.35
+    extract_max_output_tokens: int = 8192
+
+    # Entity resolution (§7.2 stage 8). Under-merging is the default: a merge is
+    # irreversible, a missed merge costs one node.
+    resolve_similarity_threshold: float = 0.93
+    resolve_adjudicate_floor: float = 0.86
+    resolve_adjudication_budget: int = 12
+
+    # Stages 7-9 as a unit. Turning this off leaves documents searchable and
+    # `graph_pending`, which is the same state a Neo4j outage produces (§7.4:
+    # graph failure must not block search) — so it is a safe operator valve.
+    graph_stages_enabled: bool = True
+
     # Retrieval
     lexical_adapter: str = "tsvector"
     reranker_adapter: str = "noop"
@@ -43,6 +68,10 @@ class Settings(BaseSettings):
     internal_jwt_audience: str = "graph-api"
     internal_jwt_ttl_s: int = 60
 
+    # Closed Cypher catalog location (§12.3 rule 3). The Dockerfile sets this to
+    # /app/graph; unset means "find graph/ above the service", for local dev.
+    graph_dir: str | None = None
+
     # Neo4j (Docker internal network only, §4.4 rule 2)
     neo4j_uri: str = "bolt://neo4j:7687"
     neo4j_user: str = "neo4j"
@@ -56,8 +85,15 @@ class Settings(BaseSettings):
     queue_visibility_timeout_s: int = 1800
 
     def require(self, *names: str) -> None:
-        """Fail fast listing missing required settings (names only)."""
-        missing = [n for n in names if getattr(self, n, None) is None]
+        """Fail fast listing missing required settings (names only).
+
+        An EMPTY STRING counts as missing. `CF_ACCOUNT_ID=` in a .env file is how a
+        half-configured deployment actually arrives, and treating it as present
+        would let `build_client` fall back to an in-memory queue — so
+        `make rebuild-graph` would report "enqueued" for a message that went nowhere
+        (§17 rule 5).
+        """
+        missing = [n for n in names if not getattr(self, n, None)]
         if missing:
             raise RuntimeError(f"missing required config: {', '.join(missing)}")
 

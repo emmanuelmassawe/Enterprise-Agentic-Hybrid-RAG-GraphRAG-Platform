@@ -362,4 +362,72 @@ BEGIN
   RAISE NOTICE 'app_user role contract: OK';
 END $$;
 
+-- ---------------------------------------------------------------------------
+-- 7. The graph projection state is observable (§7.2 line 537, migration 0003).
+--
+-- `graph_pending` is what distinguishes "this document mentions nothing" from
+-- "stage 9 never ran", and `graph_error_code` says why. Both are read by the
+-- Python worker (services/ingest-graph/.../adapters/neon_repo.py) and by the
+-- rebuild path, so a rename here would silently break them: assert the columns,
+-- their types, the DEFAULT that keeps pre-existing rows honest, and the PARTIAL
+-- index whose predicate is the whole reason the flag is cheap to query.
+-- ---------------------------------------------------------------------------
+DO $$
+DECLARE
+  r record;
+  idx record;
+  granted int;
+BEGIN
+  SELECT column_name, data_type, is_nullable, column_default INTO r
+    FROM information_schema.columns
+   WHERE table_name = 'document_versions' AND column_name = 'graph_pending';
+  IF r.column_name IS NULL THEN
+    RAISE EXCEPTION 'GRAPH CONTRACT: document_versions.graph_pending is missing';
+  END IF;
+  IF r.data_type <> 'boolean' THEN
+    RAISE EXCEPTION 'GRAPH CONTRACT: graph_pending must be boolean, got %', r.data_type;
+  END IF;
+  IF r.is_nullable <> 'NO' THEN
+    RAISE EXCEPTION 'GRAPH CONTRACT: graph_pending must be NOT NULL';
+  END IF;
+  -- DEFAULT false: a row that predates the migration is not retroactively
+  -- claimed to be incomplete, and the worker sets the flag when the state
+  -- becomes true rather than the schema guessing at history.
+  IF r.column_default IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'GRAPH CONTRACT: graph_pending must DEFAULT false, got %', r.column_default;
+  END IF;
+
+  SELECT column_name, data_type INTO r
+    FROM information_schema.columns
+   WHERE table_name = 'document_versions' AND column_name = 'graph_error_code';
+  IF r.column_name IS NULL THEN
+    RAISE EXCEPTION 'GRAPH CONTRACT: document_versions.graph_error_code is missing';
+  END IF;
+  IF r.data_type <> 'text' THEN
+    RAISE EXCEPTION 'GRAPH CONTRACT: graph_error_code must be text, got %', r.data_type;
+  END IF;
+
+  SELECT indexname, indexdef INTO idx
+    FROM pg_indexes
+   WHERE tablename = 'document_versions' AND indexname = 'document_versions_graph_pending';
+  IF idx.indexname IS NULL THEN
+    RAISE EXCEPTION 'GRAPH CONTRACT: the partial graph_pending index is missing';
+  END IF;
+  IF position('WHERE' in upper(idx.indexdef)) = 0 THEN
+    RAISE EXCEPTION 'GRAPH CONTRACT: the graph_pending index must be PARTIAL, got %', idx.indexdef;
+  END IF;
+
+  -- The worker writes both columns as app_user: a missing UPDATE grant would
+  -- turn every stage-9 success into a failed projection with no graph_pending.
+  SELECT count(*) INTO granted FROM information_schema.role_column_grants g
+    WHERE g.grantee = 'app_user' AND g.table_name = 'document_versions'
+      AND g.privilege_type = 'UPDATE'
+      AND g.column_name IN ('graph_pending', 'graph_error_code');
+  IF granted <> 2 THEN
+    RAISE EXCEPTION 'GRAPH CONTRACT: app_user must be able to UPDATE both graph columns';
+  END IF;
+
+  RAISE NOTICE 'graph projection contract: OK';
+END $$;
+
 SELECT 'schema contract: ALL OK' AS result;

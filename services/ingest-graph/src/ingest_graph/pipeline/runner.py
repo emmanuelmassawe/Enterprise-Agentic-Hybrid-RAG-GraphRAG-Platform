@@ -20,8 +20,8 @@ from __future__ import annotations
 import asyncio
 import random
 import time
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
 import structlog
@@ -30,15 +30,25 @@ from ingest_graph.domain.errors import IngestError, IngestErrorCode
 from ingest_graph.domain.policies import IngestionPolicy
 from ingest_graph.domain.ports import (
     EventSender,
+    GenerationResult,
     IngestJobRef,
     IngestRepository,
     IngestStats,
     StageTimings,
     StoredChunk,
     UsageEvent,
+    VersionRecord,
 )
 from ingest_graph.domain.pricing import PriceBook
 from ingest_graph.domain.scanning import ChunkScanner
+from ingest_graph.graph.extraction import usage_for_generations
+from ingest_graph.graph.ontology import ontology_from_settings
+from ingest_graph.pipeline.graph_stages import (
+    GraphStageDeps,
+    stage_extract,
+    stage_graph,
+    stage_resolve,
+)
 from ingest_graph.pipeline.stages import (
     PipelineDeps,
     stage_chunk,
@@ -61,6 +71,9 @@ STAGE_ORDER: tuple[str, ...] = (
     "scan",
     "embed",
     "index",
+    "extract",
+    "resolve",
+    "graph",
     "finalize",
 )
 _KNOWN_STAGES = frozenset(STAGE_ORDER) | {"failed"}
@@ -75,6 +88,12 @@ class RunnerDeps:
     logger: structlog.stdlib.BoundLogger
     sleep: Sleep = asyncio.sleep
     rng: Callable[[], float] = random.random
+    # Stages 7-9 (§7.2). None means "do not build a graph at all" — the config
+    # kill switch and the no-Neo4j dev path both use it. A job then finishes at
+    # finalize with `graph_pending` left as `mark_searchable` set it, which is the
+    # same state a Neo4j outage produces, so nothing downstream needs a second
+    # notion of "this version has no graph".
+    graph: GraphStageDeps | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +106,11 @@ class JobOutcome:
     error_code: str | None = None
     error_detail: str | None = None
     stats: dict[str, int] = field(default_factory=dict[str, int])
+    # True when the document is searchable but its Neo4j projection is missing
+    # (§7.2's `graph_pending`). Reported alongside a `done` status on purpose: the
+    # ingest SUCCEEDED, and calling it failed would tell an operator the document
+    # is not searchable, which is the one thing that is not true (§7.4).
+    graph_pending: bool = False
 
     def event_payload(self, ref: IngestJobRef) -> dict[str, object]:
         """Ids and aggregate numbers only — never document text (§4.6)."""
@@ -101,6 +125,8 @@ class JobOutcome:
         }
         if self.error_code:
             payload["errorCode"] = self.error_code
+        if self.graph_pending:
+            payload["graphPending"] = True
         return payload
 
 
@@ -276,6 +302,14 @@ async def run_ingest_job(deps: RunnerDeps, ref: IngestJobRef, instance_id: str) 
         await pipeline.repo.mark_searchable(ref, stats)
         log.info("version searchable", chunks=stats.chunks, tokens=stats.tokens)
 
+        # 7-9. extract → resolve → graph (§7.2). Everything below this line is
+        # allowed to fail without failing the job: the version is searchable
+        # already, so the worst outcome here is a missing projection, recorded as
+        # `graph_pending` rather than as a failed document (§7.4).
+        graph_error: str | None = None
+        if deps.graph is not None:
+            graph_error = await _run_graph_stages(deps, ref, record, chunks, stats, timings, log)
+
         # 10. finalize — flip is_current, deactivate old chunks, bump corpus
         stage = "finalize"
         await pipeline.repo.set_stage(ref, stage)
@@ -290,7 +324,12 @@ async def run_ingest_job(deps: RunnerDeps, ref: IngestJobRef, instance_id: str) 
             stage_ms=timings.stages,
         )
         outcome = JobOutcome(
-            status="done", stage="finalize", attempts=ref.attempt, stats=stats.as_dict()
+            status="done",
+            stage="finalize",
+            attempts=ref.attempt,
+            error_code=graph_error,
+            stats=stats.as_dict(),
+            graph_pending=graph_error is not None,
         )
 
     except IngestError as error:
@@ -322,6 +361,155 @@ async def run_ingest_job(deps: RunnerDeps, ref: IngestJobRef, instance_id: str) 
     # The Workflow is signalled exactly once, success or failure (§4.5 A.4).
     await deps.events.send_ingest_done(instance_id, outcome.event_payload(ref))
     return outcome
+
+
+async def _run_graph_stages(
+    deps: RunnerDeps,
+    ref: IngestJobRef,
+    record: VersionRecord,
+    chunks: list[StoredChunk],
+    stats: IngestStats,
+    timings: StageTimings,
+    log: structlog.stdlib.BoundLogger,
+) -> str | None:
+    """Run stages 7-9. Returns the typed error code, or None when the graph is built.
+
+    Each stage is retried on its own by `_run_stage`, so a transient Neo4j blip
+    retries the GRAPH write rather than re-buying the extraction that preceded it.
+    Nothing here raises: the caller has already published a searchable document,
+    and turning that into a failed job would violate §7.4.
+    """
+    graph = deps.graph
+    if graph is None:  # pragma: no cover - the caller checks, this keeps pyright honest
+        return None
+
+    stage = "extract"
+    try:
+        # The ontology is TENANT-scoped (§7.2 stage 7: "tenant override in
+        # tenants.settings"), so it is resolved per job rather than baked into the
+        # worker at boot: a tenant that adds an entity type must get it on the next
+        # document, not after a restart. `ontology_from_settings({})` is the base
+        # ontology, so a tenant with no override changes nothing.
+        settings = await graph.repo.tenant_settings(ref)
+        # The embedding space is the VERSION's, not a boot-time default: entity
+        # vectors must live in the same space as the chunks they point at, or §8.1's
+        # entity linking compares vectors that mean different things (§6.1). Stage 5
+        # already refused to run without one, so this is set by the time we get here.
+        space_id = record.embedding_space_id or graph.space_id
+        graph = replace(graph, ontology=ontology_from_settings(settings), space_id=space_id)
+
+        await deps.pipeline.repo.set_stage(ref, stage)
+        # Chunk ids are READ from Neon, not generated: the graph's Chunk nodes must
+        # carry the ids the retrieval path hydrates (§8.6), and reading them makes
+        # stages 7-9 re-runnable from nothing but a version id.
+        chunk_ids = await graph.repo.version_chunk_ids(ref)
+        extracted = await _run_stage(
+            deps,
+            ref,
+            stage,
+            timings,
+            lambda: stage_extract(
+                graph,
+                ref,
+                chunks=chunks,
+                chunk_ids=chunk_ids,
+                version=record.version,
+                extracted_at=_iso_now(),
+            ),
+        )
+        await _meter_generations(deps, ref, extracted.outcome.generations, stage, stats)
+
+        stage = "resolve"
+        await deps.pipeline.repo.set_stage(ref, stage)
+        resolved = await _run_stage(
+            deps,
+            ref,
+            stage,
+            timings,
+            lambda: stage_resolve(graph, ref, extracted, version=record.version),
+        )
+        await _meter_generations(deps, ref, resolved.generations, stage, stats)
+
+        stage = "graph"
+        await deps.pipeline.repo.set_stage(ref, stage)
+        written = await _run_stage(
+            deps,
+            ref,
+            stage,
+            timings,
+            lambda: stage_graph(
+                graph, ref, resolved, version_id=ref.version_id, title=record.title
+            ),
+        )
+
+        stats.entities = resolved.entities_upserted
+        stats.relations = written.relates
+        stats.entity_merges = len(resolved.outcome.merges)
+        stats.adjudications = resolved.outcome.adjudications
+        stats.dropped_off_ontology = extracted.outcome.dropped_off_ontology
+        await deps.pipeline.repo.set_graph_state(ref, pending=False)
+        log.info(
+            "graph projection built",
+            entities=stats.entities,
+            relations=written.relates,
+            mentions=written.mentions,
+            merges=stats.entity_merges,
+            adjudications=stats.adjudications,
+            deferred=resolved.outcome.deferred,
+            reused_embeddings=resolved.entities_reused,
+        )
+        return None
+
+    except IngestError as error:
+        stage = error.stage or stage
+        # A warning, not an error: search is unaffected, and the document is not
+        # lost. The typed code goes to `graph_error_code` where an operator (or a
+        # `graph_retry` enqueue) can find it.
+        log.warning("graph projection not built", stage=stage, code=error.code.value)
+        await _set_graph_pending(deps.pipeline.repo, ref, error.code.value, log)
+        return error.code.value
+
+
+async def _set_graph_pending(
+    repo: IngestRepository,
+    ref: IngestJobRef,
+    code: str,
+    log: structlog.stdlib.BoundLogger,
+) -> None:
+    """Record the gap. A failure to RECORD it must not mask the original one."""
+    try:
+        await repo.set_graph_state(ref, pending=True, error_code=code)
+    except Exception as error:  # logged, never raised over the cause
+        log.error("could not record graph_pending", error_type=type(error).__name__)
+
+
+async def _meter_generations(
+    deps: RunnerDeps,
+    ref: IngestJobRef,
+    generations: Sequence[GenerationResult],
+    stage: str,
+    stats: IngestStats,
+) -> None:
+    """Meter stages 7-8's LLM calls (§14.3).
+
+    Separate from `_meter_embedding` because the event id includes the stage: two
+    kinds of call in one job must not collide on `event_id`, or the second would be
+    dropped as a duplicate and never billed.
+    """
+    if not generations:
+        return
+    events = usage_for_generations(
+        generations,
+        stage=stage,
+        job_id=ref.job_id,
+        attempt=ref.attempt,
+        request_id=ref.request_id,
+        ts=_iso_now(),
+        price_book=deps.prices,
+    )
+    stats.cost_micro_usd += sum(event.cost_micro_usd for event in events)
+    stats.llm_calls += len(events)
+    await deps.pipeline.repo.record_usage(ref, events)
 
 
 async def _record_failure(

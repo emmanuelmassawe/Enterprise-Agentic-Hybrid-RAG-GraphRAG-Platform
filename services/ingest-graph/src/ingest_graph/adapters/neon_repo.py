@@ -23,11 +23,13 @@ from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from ingest_graph.domain.coerce import as_float, as_list
+from ingest_graph.domain.coerce import as_float, as_list, as_mapping
 from ingest_graph.domain.errors import IngestError, IngestErrorCode
 from ingest_graph.domain.ports import (
+    EntityRow,
     IngestJobRef,
     IngestStats,
+    RebuildTarget,
     StoredChunk,
     UsageEvent,
     VersionRecord,
@@ -78,13 +80,23 @@ class NeonIngestRepository:
     @asynccontextmanager
     async def _tenant(self, ref: IngestJobRef) -> AsyncGenerator[AsyncCursor[DictRow], None]:
         """One transaction with `app.tenant_id` set — the RLS entry point."""
+        async with self._tenant_id(ref.tenant_id) as cursor:
+            yield cursor
+
+    @asynccontextmanager
+    async def _tenant_id(self, tenant_id: str) -> AsyncGenerator[AsyncCursor[DictRow], None]:
+        """Same as `_tenant`, for the calls that have a tenant but no job yet.
+
+        `graph_rebuild` is enqueued per TENANT (§4.4 rule 1), so it must set the
+        RLS context before it has claimed any version's job row.
+        """
         if self._pool is None:
             raise IngestError(IngestErrorCode.INTERNAL, "repository is not started", stage="fetch")
         async with self._pool.connection() as conn, conn.transaction():
             # dict_row at the cursor level keeps `row["col"]` typed as Any, which
             # is what the narrowing helpers below expect.
             cursor = conn.cursor(row_factory=dict_row)
-            await cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (ref.tenant_id,))
+            await cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
             yield cursor
 
     # -- claims ------------------------------------------------------------
@@ -171,8 +183,10 @@ class NeonIngestRepository:
             await cur.execute(
                 """
                 SELECT v.document_id, v.id AS version_id, v.version, v.r2_key, v.sha256,
-                       v.size_bytes, v.embedding_space_id
+                       v.size_bytes, v.embedding_space_id, d.title
                   FROM document_versions v
+                  LEFT JOIN documents d
+                    ON d.id = v.document_id AND d.tenant_id = v.tenant_id
                  WHERE v.id = %s AND v.tenant_id = %s
                 """,
                 (ref.version_id, ref.tenant_id),
@@ -194,7 +208,61 @@ class NeonIngestRepository:
             embedding_space_id=(
                 str(row["embedding_space_id"]) if row["embedding_space_id"] is not None else None
             ),
+            # LEFT JOIN: a document row the worker cannot see (it should not
+            # happen — same tenant, same RLS predicate) must not fail the ingest.
+            # A missing title costs a graph label, not a document.
+            title=str(row["title"]) if row.get("title") is not None else "",
         )
+
+    async def rebuildable_versions(
+        self, *, tenant_id: str, document_id: str | None = None
+    ) -> list[RebuildTarget]:
+        async with self._tenant_id(tenant_id) as cur:
+            await cur.execute(
+                """
+                SELECT v.document_id::text AS document_id, v.id::text AS version_id,
+                       v.version, d.title
+                  FROM document_versions v
+                  LEFT JOIN documents d
+                    ON d.id = v.document_id AND d.tenant_id = v.tenant_id
+                 WHERE v.tenant_id = %s
+                   AND v.is_current
+                   AND v.status IN ('ready', 'searchable')
+                   AND (%s::uuid IS NULL OR v.document_id = %s::uuid)
+                 ORDER BY v.document_id, v.version
+                """,
+                (tenant_id, document_id, document_id),
+            )
+            rows = await cur.fetchall()
+        return [
+            RebuildTarget(
+                document_id=str(r["document_id"]),
+                version=int(r["version"]),
+                version_id=str(r["version_id"]),
+                title=str(r["title"]) if r["title"] is not None else "",
+            )
+            for r in rows
+        ]
+
+    async def tenant_settings(self, ref: IngestJobRef) -> dict[str, Any]:
+        async with self._tenant(ref) as cur:
+            # `tenants` is readable by every tenant session (§6.1 global_read +
+            # tenant_isolation), so this cannot return another tenant's settings.
+            await cur.execute("SELECT settings FROM tenants WHERE id = %s", (ref.tenant_id,))
+            row = await cur.fetchone()
+        if row is None:
+            return {}
+        return as_mapping(row["settings"])
+
+    async def version_chunk_ids(self, ref: IngestJobRef) -> dict[int, str]:
+        async with self._tenant(ref) as cur:
+            await cur.execute(
+                "SELECT ordinal, id::text AS id FROM chunks "
+                "WHERE version_id = %s AND tenant_id = %s ORDER BY ordinal",
+                (ref.version_id, ref.tenant_id),
+            )
+            rows = await cur.fetchall()
+        return {int(r["ordinal"]): str(r["id"]) for r in rows}
 
     async def reusable_embeddings(
         self, ref: IngestJobRef, space_id: str, hashes: Sequence[str]
@@ -217,6 +285,114 @@ class NeonIngestRepository:
             )
             rows = await cur.fetchall()
         return {str(r["content_hash"]): parse_halfvec(r["embedding"]) for r in rows}
+
+    # -- entities (§7.2 stage 8) --------------------------------------------
+    async def entity_embeddings(
+        self, ref: IngestJobRef, ids: Sequence[str]
+    ) -> dict[str, list[float]]:
+        """Vectors Neon already holds for these entity ids (§14.4 reuse).
+
+        One round trip for the whole document's entity set. Reading them first is
+        what makes re-ingesting a document free of embedding cost for entities the
+        tenant has already paid for, and what lets resolution compare a new
+        mention against the tenant's EXISTING entities instead of only against the
+        mentions inside this one document (§7.2 stage 8).
+        """
+        if not ids:
+            return {}
+        async with self._tenant(ref) as cur:
+            await cur.execute(
+                """
+                SELECT id::text AS id, embedding::text AS embedding
+                  FROM entities
+                 WHERE tenant_id = %s
+                   AND embedding IS NOT NULL
+                   AND id = ANY(%s::uuid[])
+                """,
+                (ref.tenant_id, list(ids)),
+            )
+            rows = await cur.fetchall()
+        return {str(r["id"]): parse_halfvec(r["embedding"]) for r in rows}
+
+    async def upsert_entities(
+        self, ref: IngestJobRef, space_id: str, rows: Sequence[EntityRow]
+    ) -> int:
+        """Upsert `entities`; returns how many rows the statement reported.
+
+        ONE statement (unnest + INSERT … SELECT) rather than `executemany`, for
+        two reasons: the count comes back from `RETURNING` instead of being
+        assumed, and a 500-entity document costs one round trip to Neon instead of
+        five hundred.
+
+        Conflict target is the natural key `(tenant_id, type, name_norm)`, which is
+        what the deterministic id is derived from, so the two cannot disagree. On
+        conflict: aliases are UNIONed (an entity's alias set grows with the
+        corpus, and §8.1's entity linking matches on it) and the embedding is only
+        replaced when this call supplies one — a reuse pass must not erase a
+        vector that was paid for earlier (§14.4).
+        """
+        if not rows:
+            return 0
+        async with self._tenant(ref) as cur:
+            await cur.execute(
+                """
+                WITH incoming AS (
+                    SELECT * FROM unnest(
+                        %s::uuid[], %s::text[], %s::text[], %s::text[],
+                        %s::text[][], %s::text[]
+                    ) AS t(id, type, canonical_name, name_norm, aliases, embedding)
+                )
+                INSERT INTO entities (
+                    id, tenant_id, type, canonical_name, name_norm, aliases,
+                    embedding, embedding_space_id
+                )
+                SELECT
+                    i.id, %s, i.type, i.canonical_name, i.name_norm,
+                    coalesce(i.aliases, '{}'),
+                    CASE WHEN i.embedding IS NULL THEN NULL ELSE i.embedding::halfvec END,
+                    CASE WHEN i.embedding IS NULL THEN NULL ELSE %s::uuid END
+                FROM incoming i
+                ON CONFLICT (tenant_id, type, name_norm) DO UPDATE SET
+                    canonical_name = EXCLUDED.canonical_name,
+                    aliases = coalesce(
+                        (SELECT array_agg(DISTINCT a ORDER BY a)
+                           FROM unnest(entities.aliases || EXCLUDED.aliases) AS a
+                          WHERE a <> ''),
+                        '{}'
+                    ),
+                    embedding = coalesce(EXCLUDED.embedding, entities.embedding),
+                    embedding_space_id = coalesce(
+                        EXCLUDED.embedding_space_id, entities.embedding_space_id
+                    )
+                RETURNING id
+                """,
+                (
+                    [row.id for row in rows],
+                    [row.type for row in rows],
+                    [row.canonical_name for row in rows],
+                    [row.name_norm for row in rows],
+                    [list(row.aliases) for row in rows],
+                    [
+                        halfvec_literal(row.embedding) if row.embedding is not None else None
+                        for row in rows
+                    ],
+                    ref.tenant_id,
+                    space_id,
+                ),
+            )
+            written = await cur.fetchall()
+        return len(written)
+
+    async def set_graph_state(
+        self, ref: IngestJobRef, *, pending: bool, error_code: str | None = None
+    ) -> None:
+        """Set `graph_pending` / `graph_error_code` (migration 0003)."""
+        async with self._tenant(ref) as cur:
+            await cur.execute(
+                "UPDATE document_versions SET graph_pending = %s, graph_error_code = %s "
+                "WHERE id = %s AND tenant_id = %s",
+                (pending, error_code, ref.version_id, ref.tenant_id),
+            )
 
     # -- job bookkeeping ---------------------------------------------------
     async def set_stage(self, ref: IngestJobRef, stage: str) -> None:
@@ -337,7 +513,14 @@ class NeonIngestRepository:
         """Stage 6 done: searchable by vector + BM25 (§7.2)."""
         async with self._tenant(ref) as cur:
             await cur.execute(
-                "UPDATE document_versions SET status = 'searchable', page_count = %s "
+                # graph_pending = true in the SAME statement that makes the
+                # version searchable, because that is precisely the moment the
+                # invariant "findable by vector + BM25, absent from the graph"
+                # becomes true (§7.2). Setting it from the stage-7 code instead
+                # would leave a window — and a crash inside that window — in which
+                # a version is searchable with no record that its graph is missing.
+                "UPDATE document_versions SET status = 'searchable', page_count = %s, "
+                "graph_pending = true "
                 "WHERE id = %s AND tenant_id = %s",
                 (stats.pages, ref.version_id, ref.tenant_id),
             )

@@ -15,6 +15,8 @@ import structlog
 from fakes import (
     FakeEmbedder,
     FakeEvents,
+    FakeGenerator,
+    FakeGraphStore,
     FakeObjectStore,
     FakeParser,
     FakeRepo,
@@ -72,6 +74,8 @@ def make_harness(policy: IngestionPolicy) -> Callable[..., Harness]:
         events: FakeEvents | None = None,
         reusable: dict[str, list[float]] | None = None,
         policy_override: IngestionPolicy | None = None,
+        generator: FakeGenerator | None = None,
+        graph_store: FakeGraphStore | None = None,
     ) -> Harness:
         version = record or version_record()
         return Harness(
@@ -96,6 +100,8 @@ def make_harness(policy: IngestionPolicy) -> Callable[..., Harness]:
             repo=repo if repo is not None else FakeRepo(version, reusable=reusable),
             events=events if events is not None else FakeEvents(),
             policy=policy_override or policy,
+            generator=generator if generator is not None else FakeGenerator(),
+            graph_store=graph_store if graph_store is not None else FakeGraphStore(),
         )
 
     return build
