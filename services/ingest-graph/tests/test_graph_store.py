@@ -13,7 +13,7 @@ the two contracts that are easy to break silently get pinned:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fakes import FakeGraphStore
@@ -152,14 +152,20 @@ async def test_a_malformed_row_is_skipped_and_the_good_ones_survive() -> None:
     """The graph channel is optional by design: one bad row must not cost the whole
     channel, and a partially corrupt projection should degrade in quality, not in
     availability (§15.3)."""
-    _store, result = await retrieve_rows(
+    # `cast` rather than a widening of `retrieve_rows`: the declared row type is what
+    # the driver actually returns, and this test deliberately violates it to prove the
+    # runtime guard. Widening the helper to `list[Any]` to accommodate one bad row
+    # would quietly stop checking the shape of every other test's rows.
+    malformed = cast(
+        "list[dict[str, Any]]",
         [
             {"score": 0.9},  # no id at all
             {"id": "", "score": 0.9},
             "not a mapping",
             {"id": f"{TENANT}:{CHUNK}", "score": "0.4"},  # score as a string
-        ]
+        ],
     )
+    _store, result = await retrieve_rows(malformed)
     assert result.chunk_ids == [CHUNK]
     assert result.scores == {CHUNK: 0.4}
 
