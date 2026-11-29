@@ -6,15 +6,21 @@
 #   2. no DATABASE_URL   -> start a throwaway pgvector container via Docker and
 #                           exec psql inside it (no local client needed).
 #
+# PG_TEST_REUSE=1 keeps the container alive between runs and reuses it if it is
+# already running, which is how CI applies the migrations twice to the SAME
+# database and proves they (and the seed) are idempotent.
+#
 # Usage:
 #   scripts/db-test.sh            # container mode (CI)
 #   DATABASE_URL=postgres://… scripts/db-test.sh
+#   PG_TEST_REUSE=1 scripts/db-test.sh && PG_TEST_REUSE=1 scripts/db-test.sh
 set -euo pipefail
 
 OWNER_DB="${DATABASE_URL:-}"
 CONTAINER="${PG_TEST_CONTAINER:-platform-pg-test}"
 IMAGE="${PG_TEST_IMAGE:-pgvector/pgvector:pg17}"
 APP_PASSWORD="${APP_DB_PASSWORD:-change-me-in-ci-only}"
+REUSE="${PG_TEST_REUSE:-0}"
 MIGRATIONS_DIR="db/migrations"
 TESTS_DIR="db/tests"
 
@@ -36,12 +42,21 @@ PY
   cleanup()   { :; }
 else
   command -v docker >/dev/null || { echo "docker required when DATABASE_URL is unset" >&2; exit 1; }
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  log "starting $IMAGE as $CONTAINER"
-  docker run -d --name "$CONTAINER" \
-    -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app \
-    "$IMAGE" >/dev/null
-  cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
+  if [[ "$REUSE" == "1" ]] && docker ps --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+    log "reusing the running container $CONTAINER (PG_TEST_REUSE=1)"
+  else
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    log "starting $IMAGE as $CONTAINER"
+    docker run -d --name "$CONTAINER" \
+      -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app \
+      "$IMAGE" >/dev/null
+  fi
+  if [[ "$REUSE" == "1" ]]; then
+    # Leave it running: the next invocation reuses the same database.
+    cleanup() { :; }
+  else
+    cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
+  fi
   trap cleanup EXIT
   for _ in $(seq 1 60); do
     if docker exec "$CONTAINER" pg_isready -U postgres -d app >/dev/null 2>&1; then break; fi
