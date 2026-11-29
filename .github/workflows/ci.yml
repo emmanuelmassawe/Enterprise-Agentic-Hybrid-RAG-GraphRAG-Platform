@@ -67,8 +67,11 @@ jobs:
           POSTGRES_DB: app
         ports:
           - 5432:5432
+        # Unquoted on purpose: the runner passes `options` to `docker create`
+        # after its own word-splitting, so inner quotes reach docker literally
+        # and `-U` is then parsed as a docker flag (exit code 125).
         options: >-
-          --health-cmd "pg_isready -U postgres -d app"
+          --health-cmd pg_isready
           --health-interval 5s
           --health-timeout 5s
           --retries 20
