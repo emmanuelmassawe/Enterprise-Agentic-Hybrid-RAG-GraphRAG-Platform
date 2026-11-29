@@ -19,8 +19,9 @@ import { withTenant, withTenantReadOnly, type TenantDb } from "../tenant.js";
  * Non-negotiables implemented here:
  *   * the tenant filter, ACL filter, `is_active` and quarantine filter are
  *     applied **inside** every channel query — never after fetching
- *   * filtered ANN sets `hnsw.iterative_scan = relaxed_order` so tenant/ACL
- *     filters do not destroy recall (§6.1)
+ *   * filtered ANN sets `hnsw.iterative_scan = relaxed_order` AND a real
+ *     `hnsw.scan_mem_multiplier`, so tenant/ACL filters do not destroy recall
+ *     (§6.1, ADR-0016)
  *   * hydration re-applies the same ACL predicate: it is the single
  *     authorization enforcement point (§8.6)
  *   * no LLM-generated SQL anywhere; these are fixed parameterized templates
@@ -60,15 +61,26 @@ function scopeFilter(params: {
 }
 
 /**
- * Best-effort: older pgvector builds have no `hnsw.iterative_scan` GUC, and an
- * unknown parameter would abort the transaction. The filtered-ANN recall test
- * in `src/integration/` proves the setting takes effect where it exists.
+ * Filtered ANN needs TWO settings, not one (ADR-0016).
+ *
+ * `relaxed_order` makes pgvector keep scanning past `hnsw.ef_search` until the
+ * LIMIT is filled, instead of handing the executor 40 candidates that a 10%
+ * tenant filter rejects. But an iterative scan loads every element it visits
+ * into `work_mem x hnsw.scan_mem_multiplier`, and a 768-dim halfvec element
+ * costs ~2 KB — so the default budget (1 x 4 MB) is exhausted after roughly two
+ * thousand tuples and the scan stops with the answer unfound. Measured by
+ * `db/tests/filtered_ann_recall.sql`: recall@10 was 0 for four of five queries
+ * at the default multiplier and 1.0 at 8.
+ *
+ * Best-effort on purpose: older pgvector builds have neither GUC, and an unknown
+ * parameter would abort the whole transaction.
  */
 async function enableIterativeScan(tx: TenantDb): Promise<void> {
   await sql`
     do $$
     begin
       perform set_config('hnsw.iterative_scan', 'relaxed_order', true);
+      perform set_config('hnsw.scan_mem_multiplier', '8', true);
     exception when undefined_object then
       null;
     end $$

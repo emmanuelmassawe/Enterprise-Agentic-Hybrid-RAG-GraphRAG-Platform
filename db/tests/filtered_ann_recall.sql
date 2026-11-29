@@ -22,6 +22,13 @@
 --   * with `relaxed_order` the LIMIT is always filled (k rows) and recall@k
 --     is >= 0.8, while WITHOUT it the scan cannot fill the LIMIT and scores
 --     strictly worse — the failure mode the setting exists to prevent;
+--   * the production configuration also beats iterative scans at the DEFAULT
+--     memory budget. An iterative scan loads every element it visits into
+--     `work_mem x hnsw.scan_mem_multiplier`; a 768-dim halfvec element costs
+--     ~2 KB, so the default budget of 1 x 4 MB runs out after roughly two
+--     thousand tuples and the scan stops with the answer unfound. Measured here
+--     before `scan_mem_multiplier` was raised in the adapter: recall@10 was 0 for
+--     four of five queries. See ADR-0016;
 --   * no id from the other tenant comes back — checked from a session scoped to
 --     THAT tenant, so RLS cannot hide a leak from the assertion.
 --
@@ -63,9 +70,12 @@ DECLARE
   exact_ids  uuid[];
   ann_off    uuid[];
   ann_on     uuid[];
+  ann_mem    uuid[];
   recall_on  numeric := 0;
   recall_off numeric := 0;
+  recall_mem numeric := 0;
   rows_off   int     := 0;
+  rows_mem   int     := 0;
   cluster    int;
   overlap    int;
   leaked     int;
@@ -146,14 +156,23 @@ BEGIN
     -- filtered rows: at this table size the planner prefers the Sort.
     EXECUTE 'SET enable_sort = off';
     EXECUTE 'SET hnsw.ef_search = 40';
+    EXECUTE 'SET hnsw.scan_mem_multiplier = 1';
     EXECUTE 'SET hnsw.iterative_scan = off';
     ann_off := '{}'::uuid[];
     FOR rec IN EXECUTE ann_sql USING tenant_c, principals, vec, k LOOP
       ann_off := ann_off || rec.id;
     END LOOP;
 
-    -- 3c. … and as production runs it.
+    -- 3c. Iterative scan ON, but at the default memory budget: it runs out of
+    --     work_mem long before it has visited enough of the index.
     EXECUTE 'SET hnsw.iterative_scan = relaxed_order';
+    ann_mem := '{}'::uuid[];
+    FOR rec IN EXECUTE ann_sql USING tenant_c, principals, vec, k LOOP
+      ann_mem := ann_mem || rec.id;
+    END LOOP;
+
+    -- 3d. … and as production runs it (adapter sets the same two GUCs).
+    EXECUTE 'SET hnsw.scan_mem_multiplier = 8';
     ann_on := '{}'::uuid[];
     FOR rec IN EXECUTE ann_sql USING tenant_c, principals, vec, k LOOP
       ann_on := ann_on || rec.id;
@@ -187,10 +206,14 @@ BEGIN
         run, cardinality(ann_on), k);
     END IF;
     rows_off := rows_off + cardinality(ann_off);
+    rows_mem := rows_mem + cardinality(ann_mem);
 
     SELECT count(*) INTO overlap
       FROM unnest(ann_on) a(id) JOIN unnest(exact_ids) e(id) ON a.id = e.id;
     recall_on := recall_on + (overlap::numeric / k);
+    SELECT count(*) INTO overlap
+      FROM unnest(ann_mem) a(id) JOIN unnest(exact_ids) e(id) ON a.id = e.id;
+    recall_mem := recall_mem + (overlap::numeric / k);
     SELECT count(*) INTO overlap
       FROM unnest(ann_off) a(id) JOIN unnest(exact_ids) e(id) ON a.id = e.id;
     recall_off := recall_off + (overlap::numeric / k);
@@ -199,7 +222,7 @@ BEGIN
     --     tenant D — the one session in which a leaked id would be visible.
     PERFORM set_config('app.tenant_id', tenant_d::text, false);
     SELECT count(*) INTO leaked FROM chunks
-     WHERE id = ANY(ann_on) OR id = ANY(ann_off);
+     WHERE id = ANY(ann_on) OR id = ANY(ann_off) OR id = ANY(ann_mem);
     IF leaked <> 0 THEN
       failures := failures || format('query %s: %s tenant-D chunk ids came back through the ANN index path',
         run, leaked);
@@ -209,6 +232,7 @@ BEGIN
 
   recall_on  := recall_on  / query_runs;
   recall_off := recall_off / query_runs;
+  recall_mem := recall_mem / query_runs;
 
   IF recall_on < 0.8 THEN
     failures := failures || format('recall@%s with hnsw.iterative_scan = relaxed_order is %s, need >= 0.8',
@@ -218,6 +242,11 @@ BEGIN
     failures := failures || format(
       'iterative_scan did not improve recall (%s with, %s without) — the corpus is not exercising the filtered-scan failure mode at all',
       round(recall_on, 3), round(recall_off, 3));
+  END IF;
+  IF recall_on < recall_mem THEN
+    failures := failures || format(
+      'a larger scan_mem_multiplier made recall worse: %s at 8 vs %s at the default 1',
+      round(recall_on, 3), round(recall_mem, 3));
   END IF;
   IF rows_off >= query_runs * k THEN
     failures := failures || format(
@@ -230,12 +259,14 @@ BEGIN
   EXECUTE 'RESET enable_indexscan';
   EXECUTE 'RESET enable_bitmapscan';
   EXECUTE 'RESET hnsw.ef_search';
+  EXECUTE 'RESET hnsw.scan_mem_multiplier';
   EXECUTE 'RESET hnsw.iterative_scan';
   PERFORM set_config('app.tenant_id', '', false);
 
-  RAISE NOTICE 'filtered ANN recall@% over % queries (tenant C owns % of 2000 chunks, pgvector %): iterative_scan off = % (avg % rows returned), relaxed_order = %',
+  RAISE NOTICE 'filtered ANN recall@% over % queries (tenant C owns % of 2000 chunks, pgvector %): iterative_scan off = % (avg % rows), relaxed_order at default memory = % (avg % rows), production (multiplier 8) = %',
     k, query_runs, expected_c, ext, round(recall_off, 3),
-    round(rows_off::numeric / query_runs, 1), round(recall_on, 3);
+    round(rows_off::numeric / query_runs, 1), round(recall_mem, 3),
+    round(rows_mem::numeric / query_runs, 1), round(recall_on, 3);
 
   IF cardinality(failures) > 0 THEN
     RAISE EXCEPTION 'FILTERED ANN RECALL FAILED: %', array_to_string(failures, ' | ');
