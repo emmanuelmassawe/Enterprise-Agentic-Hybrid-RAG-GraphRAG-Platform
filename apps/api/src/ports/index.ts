@@ -151,6 +151,152 @@ export interface LexicalIndexFactory {
   forTenant(scope: TenantScope): LexicalIndex;
 }
 
+// ---------------------------------------------------------------------------
+// Reranking (§8.4) — Phase 2
+// ---------------------------------------------------------------------------
+export interface RerankCandidate {
+  id: string;
+  /**
+   * The rerank VIEW, not the chunk's full text: `section_path` plus the first
+   * ≤ 400 tokens (`core.rerankView`). Cross-encoders cap near 512 tokens per
+   * pair (§3.4) while a §7.2 chunk runs to 800, so sending full text would be
+   * truncated unpredictably inside the model.
+   */
+  text: string;
+}
+
+export interface Reranker {
+  /**
+   * Score candidates against the query. Higher is better, on the single [0,1]
+   * scale `core.sigmoid` defines — the adapter owns the mapping (BGE returns
+   * unbounded logits) so `earlyAbstainScore` means the same thing whichever
+   * adapter is configured.
+   *
+   * Returning FEWER candidates than were passed is allowed and means "unscored":
+   * `core.orderAfterRerank` appends those in RRF order rather than dropping
+   * them. Throwing is also allowed — the caller applies the §8.4 timeout budget
+   * and falls back to RRF order, recording `degraded: ["rerank"]` (§15.3 step 2).
+   */
+  rerank(params: {
+    query: string;
+    candidates: readonly RerankCandidate[];
+    topK: number;
+    timeoutMs: number;
+  }): Promise<RerankResult>;
+  /** Adapter name, for logs and for telling a skip from a misconfiguration. */
+  readonly adapter: RerankerAdapterName;
+}
+
+export type RerankerAdapterName = "workers_ai" | "gemini_listwise" | "noop";
+
+/**
+ * What a rerank call cost, so §14.3 can hold in Phase 2 too: "every paid call
+ * produces a usage event".
+ *
+ * The spec writes this port as returning a bare `{id, score}[]`. It returns a
+ * result object instead because a rerank is a PAID call — §3.4 prices
+ * `bge-reranker-base` at $0.003 per million input tokens and `prices.yaml`
+ * already carries a `reranker` row — and an adapter that cannot report its own
+ * input tokens forces the caller to re-derive them, which is how unmetered spend
+ * happens. `usage` is optional so the noop adapter can honestly report none.
+ */
+export interface RerankUsage {
+  provider: string;
+  model: string;
+  inputTokens: number;
+  cached?: boolean;
+}
+
+export interface RerankResult {
+  scores: Array<{ id: string; score: number }>;
+  /** Omitted when nothing was charged (noop, or an empty candidate list). */
+  usage?: RerankUsage;
+}
+
+// ---------------------------------------------------------------------------
+// Graph channel (§8.1, §6.2) — Phase 2
+// ---------------------------------------------------------------------------
+/**
+ * The closed catalog of §8.1. Four fixed templates and nothing else: no
+ * LLM-generated Cypher, ever (§12.3 rule 3, §17 anti-patterns). Each one is a
+ * parameterized file in `graph/queries/` anchored on `$tenant_id`, which
+ * `scripts/cypher-tenant-lint.sh` enforces in CI.
+ */
+export type GraphTemplate =
+  | "neighborhood"
+  | "paths"
+  | "chunks_for_entities"
+  | "expand_context";
+
+export interface LinkedEntity {
+  id: string;
+  type: string;
+  name: string;
+  /**
+   * How the link was made. Logged and used to damp weak links: a trigram hit on
+   * a short name ("IT", "May") is far less trustworthy than an embedding match,
+   * and §8.1 asks for hub-damped scoring rather than trusting every link.
+   */
+  matchedBy: "embedding" | "trigram" | "both";
+  /** 0..1 confidence from the linker, before hub damping. */
+  score: number;
+}
+
+/**
+ * Entity linking runs in NEON, not in Neo4j (§8.1): the `entities` table already
+ * carries an embedding and a trigram index (§6.1), so linking is one query on the
+ * connection the request already has. Neo4j is then asked only about entities we
+ * resolved, which keeps the graph-api call small enough for its 400 ms budget.
+ */
+export interface EntityLinker {
+  link(params: {
+    query: string;
+    /** Query embedding, when the vector channel already produced one. */
+    embedding?: readonly number[];
+    k: number;
+  }): Promise<LinkedEntity[]>;
+}
+
+export interface GraphRetrievalResult {
+  /** Chunk ids + scores ONLY. Never text (§4.4 rule 5) — hydration is in Neon. */
+  hits: ScoredId[];
+  /** `RELATES` edge ids backing the hits: the evidence trail for citations. */
+  evidenceIds: string[];
+}
+
+export interface GraphIndex {
+  /**
+   * `POST /internal/graph/retrieve` on graph-api, reached only through
+   * Tunnel → nginx (§5.3) and authenticated with BOTH the Access service token
+   * and a ≤ 60 s tenant-bound JWT (§5.4).
+   *
+   * The hard timeout (default 400 ms) and the circuit breaker live in the
+   * caller, not here: §8.1 says a slow graph channel is DROPPED and recorded,
+   * and only the search module knows the remaining request budget.
+   */
+  retrieve(params: {
+    entityIds: readonly string[];
+    template: GraphTemplate;
+    /** §8.1: `paths` ≤ 4 hops. graph-api clamps to 1..4 as well. */
+    hops?: number;
+    k: number;
+    /**
+     * Request id, sent as the JWT `sub` and `x-request-id` so one graph call can
+     * be traced back to one search across two processes and two log streams
+     * (§16.2). Never used for authorization — the tenant claim is.
+     */
+    requestId?: string;
+  }): Promise<GraphRetrievalResult>;
+}
+
+export interface EntityLinkerFactory {
+  forTenant(scope: TenantScope): EntityLinker;
+}
+
+export interface GraphIndexFactory {
+  forTenant(scope: TenantScope): GraphIndex;
+}
+
 /** ACL-filtered hydration — the single authorization enforcement point (§8.6). */
 export interface ChunkHydrator {
   hydrate(params: {
@@ -158,6 +304,17 @@ export interface ChunkHydrator {
     principalKeys: readonly string[];
     includeQuarantined: boolean;
     snippetChars: number;
+    /**
+     * How much text to project, when it differs from the response snippet.
+     *
+     * §8.4 hydrates the RERANK VIEWS (section_path + ≤ 400 tokens ≈ 1600 chars)
+     * for all N candidates but only needs the short snippet in the response, so
+     * retrieval asks for the wider projection once and slices it down rather than
+     * paying two round trips on the hot path (§15.2). The agent (Phase 3) is the
+     * caller that needs true full text, and only for the final `top_k` — it
+     * re-hydrates those ids instead of widening every candidate.
+     */
+    textChars?: number;
   }): Promise<HydratedChunk[]>;
 }
 

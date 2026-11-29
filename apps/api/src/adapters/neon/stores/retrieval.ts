@@ -234,14 +234,18 @@ class NeonChunkHydrator implements ChunkHydrator {
     principalKeys: readonly string[];
     includeQuarantined: boolean;
     snippetChars: number;
+    textChars?: number;
   }): Promise<HydratedChunk[]> {
     if (params.hits.length === 0) return [];
     const ids = params.hits.map((h) => h.id);
+    // Project the wider of the two: the response snippet is sliced from this in
+    // the module, so one query serves both the rerank views and the reply.
+    const projectChars = Math.max(params.snippetChars, params.textChars ?? 0);
     return withTenantReadOnly(this.db, this.scope.tenantId, async (tx) => {
       const rows = await sql<Record<string, unknown>>`
         select c.id, c.document_id, c.version_id, c.ordinal, c.section_path,
                c.page_start, c.page_end, c.content_hash, c.flags,
-               left(c.text, ${params.snippetChars}) as snippet,
+               left(c.text, ${projectChars}) as snippet,
                d.title as document_title
         from chunks c
         join documents d on d.id = c.document_id and d.tenant_id = c.tenant_id
