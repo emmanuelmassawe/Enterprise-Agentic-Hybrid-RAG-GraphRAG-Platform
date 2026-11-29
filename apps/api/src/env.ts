@@ -42,6 +42,17 @@ export interface ApiEnv {
   // Retrieval adapters (§8.2, ADR-0005).
   LEXICAL_ADAPTER?: "lakebase_bm25" | "tsvector";
 
+  // Reranking (§8.4). Model ids come from config, never from code (§13).
+  RERANKER_ADAPTER?: "workers_ai" | "gemini_listwise" | "noop";
+  RERANK_MODEL?: string;
+
+  // graph-api over the Tunnel (§5.3, §5.4). BOTH credentials are required in
+  // prod: the Access service token and the secret used to mint a ≤ 60 s JWT.
+  GRAPH_API_URL?: string;
+  INTERNAL_JWT_SECRET?: string;
+  CF_ACCESS_CLIENT_ID?: string;
+  CF_ACCESS_CLIENT_SECRET?: string;
+
   // Free-tier data guard (§13.3).
   ALLOW_FREE_TIER_REAL_DATA?: string;
 
@@ -54,6 +65,8 @@ export interface ApiEnv {
   INGEST_JOBS_QUEUE?: Queue;
   /** Ingestion Workflow (§4.5 A.4). */
   INGESTION_WORKFLOW?: Workflow;
+  /** Workers AI binding: the BGE reranker (§3.4, §8.4). */
+  AI?: Ai;
 }
 
 /** Numeric env with a default, failing fast on garbage (§17 rule 5). */

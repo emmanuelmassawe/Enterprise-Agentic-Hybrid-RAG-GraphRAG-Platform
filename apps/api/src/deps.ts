@@ -6,6 +6,8 @@ import type { ApiEnv } from "./env.js";
 import { num } from "./env.js";
 import policies from "./policies.json" with { type: "json" };
 import { createNeonBackend } from "./adapters/neon/index.js";
+import { createGraphApiFactory } from "./adapters/graph-api/client.js";
+import { createReranker, type AiRun } from "./adapters/reranker.js";
 import { PolicyPriceBook } from "./adapters/pricing.js";
 import { R2ObjectStore } from "./adapters/r2.js";
 import { KvCacheStore, MemoryCacheStore } from "./adapters/cache-kv.js";
@@ -24,6 +26,7 @@ import {
 } from "./adapters/guarded.js";
 import { QuotaGovernor } from "./quota-governor.js";
 import { RequestMeter } from "./modules/metering/meter.js";
+import { CircuitBreaker } from "@platform/core";
 import type {
   Backend,
   CacheStore,
@@ -32,6 +35,7 @@ import type {
   LlmProvider,
   ObjectStore,
   PriceBook,
+  Reranker,
   TenantScope,
   WorkflowStarter,
 } from "./ports/index.js";
@@ -63,6 +67,20 @@ export interface ApiDeps {
   policies: ApiPolicies;
   presignTtlSeconds: number;
   createMeter(scope: TenantScope): RequestMeter;
+
+  /**
+   * Phase 2 retrieval stages. Optional so a deployment without a reranker or
+   * without graph-api still serves search — both are §15.3 ladder rungs, not
+   * requirements. `createApiDeps` ALWAYS sets a reranker (noop by default), so
+   * "unset" only happens in tests that deliberately omit it.
+   */
+  reranker?: Reranker;
+  /**
+   * Per-process breaker state (§15.2 rule 8). Created once here, not per request:
+   * a breaker only works if every request in the isolate shares it.
+   */
+  graphBreaker?: CircuitBreaker;
+  rerankBreaker?: CircuitBreaker;
 }
 
 /** Fail fast with the *names* of missing config — never the values (§0.1). */
@@ -168,15 +186,34 @@ export function createApiDeps(options: CreateDepsOptions): ApiDeps {
       quota,
     );
 
+  // ── Phase 2: graph-api and reranking (§5.3, §8.1, §8.4) ─────────────────
+  // Both are OPTIONAL at composition time and mandatory in intent: a deployment
+  // missing them still serves search, it just reports `degraded` for the stage it
+  // could not run (§15.3). That is the difference between "not configured" and
+  // "broken", and it is why neither is in the `missing` list above.
+  const graphApi = createGraphApiFromEnv(env);
+
+  const backend =
+    overrides.backend ??
+    createNeonBackend(env.DATABASE_URL ?? "", {
+      lexicalAdapter: env.LEXICAL_ADAPTER ?? "tsvector",
+      // Wiring the graph factory here rather than in `routes/search.ts` keeps the
+      // per-tenant client construction inside the adapters layer (§18).
+      ...(graphApi ? { graph: graphApi } : {}),
+    });
+
+  // Per-isolate breaker state (§15.2 rule 8). `createApiDeps` runs once per
+  // Worker isolate, so these are shared by every request that isolate serves —
+  // which is the whole point: a breaker built per request would never open.
+  const now = () => Date.now();
+  const graphBreaker = new CircuitBreaker(loaded.retrieval.breakers.graph, now);
+  const rerankBreaker = new CircuitBreaker(loaded.retrieval.breakers.rerank, now);
+
   const deps: ApiDeps = {
     env,
     logger,
     policies: loaded,
-    backend:
-      overrides.backend ??
-      createNeonBackend(env.DATABASE_URL ?? "", {
-        lexicalAdapter: env.LEXICAL_ADAPTER ?? "tsvector",
-      }),
+    backend,
     objects:
       overrides.objects ??
       new R2ObjectStore({
@@ -195,6 +232,62 @@ export function createApiDeps(options: CreateDepsOptions): ApiDeps {
     quota,
     presignTtlSeconds: num(env.R2_PRESIGN_TTL_S, 900, "R2_PRESIGN_TTL_S"),
     createMeter: (scope) => new RequestMeter(scope, deps.prices, deps.events),
+    reranker:
+      overrides.reranker ??
+      createReranker({
+        adapter: env.RERANKER_ADAPTER ?? "noop",
+        ...(env.AI ? { aiRun: aiRunFrom(env.AI) } : {}),
+        llm,
+        model: env.RERANK_MODEL,
+        listwiseModel: env.MODEL_JUDGE,
+      }),
+    graphBreaker: overrides.graphBreaker ?? graphBreaker,
+    rerankBreaker: overrides.rerankBreaker ?? rerankBreaker,
   };
   return deps;
+}
+
+/**
+ * Adapt the Workers AI binding to the narrow `AiRun` shape the reranker adapter
+ * takes. `Ai.run` is overloaded per model family; the unknown-model overload
+ * accepts and returns plain records, which is what a config-supplied model id
+ * needs (§13 rule 4: model ids are data, never code).
+ */
+function aiRunFrom(ai: Ai): AiRun {
+  return (model, inputs) => ai.run(model as never, inputs as never) as Promise<unknown>;
+}
+
+/**
+ * graph-api configuration (§5.3, §5.4).
+ *
+ * Returns `undefined` when the Tunnel hostname is not configured, so search runs
+ * without a graph channel and says so. When the hostname IS configured the
+ * credentials are not optional: §5.4 fails closed, and a graph-api call that
+ * would 401 on every request is worse than no graph channel at all, because it
+ * burns the 400 ms budget first. `GraphApiClient` itself throws on a missing
+ * secret; this is the earlier, clearer check.
+ */
+function createGraphApiFromEnv(env: ApiEnv) {
+  const baseUrl = env.GRAPH_API_URL;
+  if (!baseUrl) return undefined;
+  const jwtSecret = env.INTERNAL_JWT_SECRET;
+  if (!jwtSecret) {
+    throw new MissingConfigError(["INTERNAL_JWT_SECRET (required with GRAPH_API_URL)"]);
+  }
+  const accessClientId = env.CF_ACCESS_CLIENT_ID;
+  const accessClientSecret = env.CF_ACCESS_CLIENT_SECRET;
+  if (env.ENVIRONMENT !== "dev" && (!accessClientId || !accessClientSecret)) {
+    // dev talks to graph-api directly, with no Access policy in front of it
+    // (`api/auth.py` skips the Access check only when `environment == "dev"`).
+    throw new MissingConfigError([
+      "CF_ACCESS_CLIENT_ID",
+      "CF_ACCESS_CLIENT_SECRET",
+    ]);
+  }
+  return createGraphApiFactory({
+    baseUrl,
+    jwtSecret,
+    ...(accessClientId ? { accessClientId } : {}),
+    ...(accessClientSecret ? { accessClientSecret } : {}),
+  });
 }

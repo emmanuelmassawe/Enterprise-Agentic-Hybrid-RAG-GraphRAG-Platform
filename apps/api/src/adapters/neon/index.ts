@@ -1,9 +1,10 @@
 import { Kysely } from "kysely";
-import type { Backend, HealthStore } from "../../ports/index.js";
+import type { Backend, GraphIndexFactory, HealthStore } from "../../ports/index.js";
 import { NeonPoolDialect } from "./dialect.js";
 import { createNeonHealthStore } from "./health.js";
 import type { Database } from "./schema.js";
 import { createNeonEmbeddingSpaceStore } from "./stores/embedding-space.js";
+import { createNeonEntityLinkerFactory } from "./stores/entities.js";
 import { createNeonDocumentStoreFactory } from "./stores/documents.js";
 import { createNeonIngestionJobStoreFactory } from "./stores/jobs.js";
 import { createNeonRetrievalFactories, type RetrievalAdapterOptions } from "./stores/retrieval.js";
@@ -23,9 +24,19 @@ export interface NeonBackend extends Backend {
   destroy(): Promise<void>;
 }
 
+export interface NeonBackendOptions extends RetrievalAdapterOptions {
+  poolMax?: number;
+  /**
+   * graph-api client factory (§5.3). Injected rather than built here because it
+   * needs Tunnel + credential config the database layer knows nothing about;
+   * absent means this deployment has no graph channel.
+   */
+  graph?: GraphIndexFactory;
+}
+
 export function createNeonBackend(
   connectionString: string,
-  opts: RetrievalAdapterOptions & { poolMax?: number } = { lexicalAdapter: "tsvector" },
+  opts: NeonBackendOptions = { lexicalAdapter: "tsvector" },
 ): NeonBackend {
   const db = new Kysely<Database>({
     dialect: new NeonPoolDialect({ connectionString, max: opts.poolMax ?? 3 }),
@@ -41,6 +52,10 @@ export function createNeonBackend(
     lexical: retrieval.lexical,
     hydrator: retrieval.hydrator,
     health: createNeonHealthStore(db),
+    // Entity linking lives in Neon, not Neo4j (§8.1): it is on the search hot
+    // path and must survive a graph rebuild (§4.4 rule 1).
+    entities: createNeonEntityLinkerFactory(db),
+    ...(opts.graph ? { graph: opts.graph } : {}),
     destroy: async () => {
       await db.destroy();
     },

@@ -61,6 +61,14 @@ export interface RetrievalPolicy {
   rerankTopK: number;
   maxContextTokens: number;
   earlyAbstainScore: number;
+  /** §8.4: rerank views are `section_path` + this many tokens, never full text. */
+  rerankViewTokens: number;
+  /** §8.4 MMR: 1 = pure relevance, 0 = pure diversity. */
+  mmrLambda: number;
+  /** §8.1: how many entities to link in Neon before calling graph-api. */
+  entityLinkK: number;
+  /** §8.1: `paths` is capped at 4 hops. */
+  graphHops: number;
   routeWeights: Record<string, { vector: number; bm25: number; graph: number }>;
   /** Gemini task type for query embeddings; must pair with ingestion's (§6.1). */
   queryEmbeddingTask: string;
@@ -70,8 +78,19 @@ export interface RetrievalPolicy {
     vectorMs: number;
     bm25Ms: number;
     graphMs: number;
+    /** §8.4: rerank hard timeout, then fall back to RRF order. */
+    rerankMs: number;
     hydrateMs: number;
     totalMs: number;
+  };
+  /**
+   * Circuit breakers (§15.2 rule 8, §16.2). Data, not code constants (§17 rule 8):
+   * the cool-down that suits a 400 ms graph call is not the one that suits a
+   * 300 ms rerank.
+   */
+  breakers: {
+    graph: { failureThreshold: number; coolDownMs: number };
+    rerank: { failureThreshold: number; coolDownMs: number };
   };
   /** Cache TTLs (§8.5); values are ids/scores only, never text. */
   cache: {

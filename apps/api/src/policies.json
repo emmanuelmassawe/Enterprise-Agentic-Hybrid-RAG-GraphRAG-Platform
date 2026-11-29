@@ -10,6 +10,10 @@
     "rerankTopK": 8,
     "maxContextTokens": 6000,
     "earlyAbstainScore": 0.15,
+    "rerankViewTokens": 400,
+    "mmrLambda": 0.7,
+    "entityLinkK": 10,
+    "graphHops": 2,
     "queryEmbeddingTask": "RETRIEVAL_QUERY",
     "routeWeights": {
       "lookup": {
@@ -33,8 +37,19 @@
       "vectorMs": 500,
       "bm25Ms": 500,
       "graphMs": 400,
+      "rerankMs": 300,
       "hydrateMs": 300,
       "totalMs": 800
+    },
+    "breakers": {
+      "graph": {
+        "failureThreshold": 3,
+        "coolDownMs": 30000
+      },
+      "rerank": {
+        "failureThreshold": 3,
+        "coolDownMs": 30000
+      }
     },
     "cache": {
       "queryEmbeddingTtlS": 86400,

@@ -1,3 +1,4 @@
+import { CircuitBreaker } from "@platform/core";
 import { createLogger, type Logger } from "@platform/observability";
 import { MemoryCacheStore } from "../adapters/cache-kv.js";
 import { PolicyPriceBook } from "../adapters/pricing.js";
@@ -6,7 +7,8 @@ import { loadPolicies } from "../deps.js";
 import type { ApiEnv } from "../env.js";
 import { RequestMeter } from "../modules/metering/meter.js";
 import { QuotaGovernor } from "../quota-governor.js";
-import type { CacheStore, EmbeddingProvider, LlmProvider } from "../ports/index.js";
+import type { CacheStore, EmbeddingProvider, LlmProvider, Reranker } from "../ports/index.js";
+import { NoopReranker } from "../adapters/reranker.js";
 import {
   FakeBackend,
   FakeEmbeddingProvider,
@@ -52,6 +54,12 @@ export interface TestDeps {
   cache: CacheStore;
   logger: Logger;
   policies: ApiPolicies;
+  /**
+   * The same breakers `deps` holds, exposed so a test can force one open (or
+   * assert it opened) without reaching through the container.
+   */
+  graphBreaker: CircuitBreaker;
+  rerankBreaker: CircuitBreaker;
 }
 
 export interface CreateTestDepsOptions {
@@ -63,6 +71,12 @@ export interface CreateTestDepsOptions {
   /** Silence log output; pass a sink to assert on structured logs. */
   logSink?: (line: string) => void;
   policies?: ApiPolicies;
+  /**
+   * Defaults to the noop reranker, matching a deployment that has not configured
+   * one: fused order preserved, nothing degraded, no spend.
+   */
+  reranker?: Reranker;
+  backend?: ApiDeps["backend"];
 }
 
 export function createTestDeps(options: CreateTestDepsOptions = {}): TestDeps {
@@ -78,11 +92,22 @@ export function createTestDeps(options: CreateTestDepsOptions = {}): TestDeps {
   const events = new FakeEventPublisher(world);
 
   const env = testEnv(options.env);
+  // Real breakers on the fake clock: §15.2's cool-down is time-based, and a
+  // test that advances `world.clock` should see one open and half-open exactly
+  // as production would.
+  const graphBreaker = new CircuitBreaker(
+    policies.retrieval.breakers.graph,
+    () => world.clock.now,
+  );
+  const rerankBreaker = new CircuitBreaker(
+    policies.retrieval.breakers.rerank,
+    () => world.clock.now,
+  );
   const deps: ApiDeps = {
     env,
     logger,
     policies,
-    backend: new FakeBackend(world),
+    backend: options.backend ?? new FakeBackend(world),
     objects: new FakeObjectStore(world),
     cache,
     embeddings,
@@ -99,7 +124,20 @@ export function createTestDeps(options: CreateTestDepsOptions = {}): TestDeps {
     }),
     presignTtlSeconds: 900,
     createMeter: (scope) => new RequestMeter(scope, prices, events, () => new Date(world.clock.now)),
+    reranker: options.reranker ?? new NoopReranker(),
+    graphBreaker,
+    rerankBreaker,
   };
 
-  return { deps, world, embeddings, llm, cache, logger, policies };
+  return {
+    deps,
+    world,
+    embeddings,
+    llm,
+    cache,
+    logger,
+    policies,
+    graphBreaker,
+    rerankBreaker,
+  };
 }

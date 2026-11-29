@@ -39,6 +39,18 @@ export function searchRouter(deps: ApiDeps): ApiApp {
           cache: deps.cache,
           policy: deps.policies.retrieval,
           meter,
+          // Phase 2 stages (§8.1, §8.4). All optional: `search` treats an absent
+          // reranker as "keep the fused order" and an absent graph leg as
+          // `degraded: ["graph"]` for the routes that asked for one.
+          ...(deps.reranker ? { reranker: deps.reranker } : {}),
+          ...(deps.backend.entities
+            ? { entityLinker: deps.backend.entities.forTenant(scope) }
+            : {}),
+          ...(deps.backend.graph ? { graph: deps.backend.graph.forTenant(scope) } : {}),
+          // Breakers are per-isolate and shared across requests; passing them in
+          // (rather than letting `search` build them) is what makes that true.
+          ...(deps.graphBreaker ? { graphBreaker: deps.graphBreaker } : {}),
+          ...(deps.rerankBreaker ? { rerankBreaker: deps.rerankBreaker } : {}),
         },
         scope,
         parsed.data,

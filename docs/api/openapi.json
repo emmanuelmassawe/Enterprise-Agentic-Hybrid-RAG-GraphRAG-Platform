@@ -1674,6 +1674,9 @@
                       "type": "integer",
                       "minimum": 0
                     },
+                    "abstainSignal": {
+                      "type": "boolean"
+                    },
                     "timings": {
                       "type": "object",
                       "properties": {
@@ -1698,6 +1701,10 @@
                           "minimum": 0
                         },
                         "fuseMs": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "rerankMs": {
                           "type": "integer",
                           "minimum": 0
                         },

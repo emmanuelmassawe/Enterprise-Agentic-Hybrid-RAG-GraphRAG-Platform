@@ -25,17 +25,26 @@ import type {
   EmbeddingProvider,
   EmbeddingSpaceStore,
   EmbeddingUsage,
+  EntityLinker,
   EventPublisher,
+  GraphIndex,
+  GraphRetrievalResult,
+  GraphTemplate,
   HealthStore,
   HydratedChunk,
   IngestionJobRow,
   IngestionJobStore,
   LexicalIndex,
+  LinkedEntity,
   LlmProvider,
   LlmRequest,
   LlmResult,
   ObjectStore,
   PresignedUpload,
+  RerankCandidate,
+  RerankResult,
+  Reranker,
+  RerankerAdapterName,
   TenantScope,
   UsageStore,
   VectorIndex,
@@ -603,14 +612,26 @@ export class FakeBackend implements Backend {
   readonly lexical: Backend["lexical"];
   readonly hydrator: Backend["hydrator"];
   readonly health: HealthStore;
+  /**
+   * Set after construction by tests that want a graph channel; `undefined` means
+   * "this deployment has no graph-api", which is the default and the honest one
+   * for a test that is not about graphs (§15.3 step 1 then applies).
+   */
+  entities?: Backend["entities"];
+  graph?: Backend["graph"];
 
   /**
    * Everything is assigned in the constructor body on purpose: with
    * `useDefineForClassFields`, field initializers run BEFORE parameter
    * properties are assigned, so `this.world` would still be undefined.
    */
-  constructor(world: FakeWorld) {
+  constructor(
+    world: FakeWorld,
+    graphLegs: { entities?: Backend["entities"]; graph?: Backend["graph"] } = {},
+  ) {
     this.world = world;
+    this.entities = graphLegs.entities;
+    this.graph = graphLegs.graph;
     this.documents = {
       forTenant: (scope: TenantScope) => new FakeDocumentStore(world, scope),
     };
@@ -807,7 +828,19 @@ export function seedDocument(
     visibility?: DocumentVisibility;
     acl?: AclPrincipal[];
     status?: DocumentStatus;
-    chunks?: Array<{ id: string; text: string; flags?: string[]; isActive?: boolean }>;
+    chunks?: Array<{
+      id: string;
+      text: string;
+      flags?: string[];
+      isActive?: boolean;
+      /**
+       * §8.4 builds the rerank view from `section_path` + text, so tests that
+       * assert on the view need to be able to seed one.
+       */
+      sectionPath?: string | null;
+      pageStart?: number | null;
+      pageEnd?: number | null;
+    }>;
   },
 ): void {
   const at = now(world);
@@ -849,9 +882,9 @@ export function seedDocument(
       versionId: params.versionId,
       ordinal,
       text: chunk.text,
-      sectionPath: null,
-      pageStart: 1,
-      pageEnd: 1,
+      sectionPath: chunk.sectionPath ?? null,
+      pageStart: chunk.pageStart ?? 1,
+      pageEnd: chunk.pageEnd ?? 1,
       contentHash: `hash_${chunk.id}`,
       flags: chunk.flags ?? [],
       isActive: chunk.isActive ?? true,
@@ -875,4 +908,159 @@ export function scopeFor(params: {
     plan: "free",
     requestId: params.requestId ?? "req_test",
   };
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: reranking and the graph channel (§8.1, §8.4)
+// ---------------------------------------------------------------------------
+
+export interface FakeRerankerOptions {
+  /**
+   * Scores to return, given the query and the rerank VIEWS the module built.
+   * Defaults to reversing the incoming order, which is enough to prove the
+   * module really re-sorted rather than echoing hydration order.
+   */
+  scoresFor?: (
+    query: string,
+    candidates: ReadonlyArray<{ id: string; text: string }>,
+  ) => Array<{ id: string; score: number }>;
+  /** Throw for the first N calls — simulates an error rather than a timeout. */
+  failCalls?: number;
+  /** Report spend so §14.3 metering can be asserted. Omit for a free reranker. */
+  usage?: { provider: string; model: string; inputTokens: number; cached?: boolean };
+  adapter?: RerankerAdapterName;
+}
+
+/**
+ * A reranker test double that records the VIEWS it was given.
+ *
+ * Recording the text matters: §8.4 requires a rerank view (section_path + ≤ 400
+ * tokens), not the chunk's full text, and that is only checkable from inside the
+ * adapter.
+ */
+export class FakeReranker implements Reranker {
+  readonly calls: Array<{
+    query: string;
+    candidates: ReadonlyArray<{ id: string; text: string }>;
+    topK: number;
+    timeoutMs: number;
+  }> = [];
+  readonly adapter: RerankerAdapterName;
+  private failures: number;
+
+  constructor(private readonly options: FakeRerankerOptions = {}) {
+    this.adapter = options.adapter ?? "workers_ai";
+    this.failures = options.failCalls ?? 0;
+  }
+
+  async rerank(params: {
+    query: string;
+    candidates: readonly RerankCandidate[];
+    topK: number;
+    timeoutMs: number;
+  }): Promise<RerankResult> {
+    this.calls.push({
+      query: params.query,
+      candidates: params.candidates.map((c) => ({ id: c.id, text: c.text })),
+      topK: params.topK,
+      timeoutMs: params.timeoutMs,
+    });
+    if (this.failures > 0) {
+      this.failures -= 1;
+      throw new Error("reranker unavailable");
+    }
+    const scores = this.options.scoresFor
+      ? this.options.scoresFor(params.query, params.candidates)
+      : [...params.candidates].reverse().map((c, i) => ({ id: c.id, score: 0.9 - i * 0.1 }));
+    return { scores, ...(this.options.usage ? { usage: this.options.usage } : {}) };
+  }
+}
+
+export interface FakeEntityLinkerOptions {
+  entities?: LinkedEntity[];
+  failCalls?: number;
+}
+
+export class FakeEntityLinker implements EntityLinker {
+  readonly calls: Array<{ query: string; embedding?: readonly number[]; k: number }> = [];
+  private failures: number;
+
+  constructor(
+    private readonly scope: TenantScope,
+    private readonly options: FakeEntityLinkerOptions = {},
+  ) {
+    this.failures = options.failCalls ?? 0;
+  }
+
+  async link(params: {
+    query: string;
+    embedding?: readonly number[];
+    k: number;
+  }): Promise<LinkedEntity[]> {
+    this.calls.push(params);
+    if (this.failures > 0) {
+      this.failures -= 1;
+      throw new Error("entity linking failed");
+    }
+    // Default: one entity per call, tenant-scoped, so the graph leg has something
+    // to ask about. Tests that want "nothing linked" pass an empty list.
+    return (
+      this.options.entities ?? [
+        {
+          id: `ent_${this.scope.tenantId.slice(0, 8)}_1`,
+          type: "Concept",
+          name: "refund policy",
+          matchedBy: "both",
+          score: 0.82,
+        },
+      ]
+    );
+  }
+}
+
+export interface FakeGraphIndexOptions {
+  hits?: ScoredId[];
+  evidenceIds?: string[];
+  failCalls?: number;
+}
+
+/**
+ * A graph-api double. Records every call so tests can assert the template, the
+ * hop cap and — importantly — that NO query text was ever handed to Neo4j.
+ */
+export class FakeGraphIndex implements GraphIndex {
+  readonly calls: Array<{
+    entityIds: readonly string[];
+    template: GraphTemplate;
+    hops?: number;
+    k: number;
+    requestId?: string;
+  }> = [];
+  private failures: number;
+
+  constructor(
+    private readonly scope: TenantScope,
+    private readonly options: FakeGraphIndexOptions = {},
+  ) {
+    this.failures = options.failCalls ?? 0;
+  }
+
+  async retrieve(params: {
+    entityIds: readonly string[];
+    template: GraphTemplate;
+    hops?: number;
+    k: number;
+    requestId?: string;
+  }): Promise<GraphRetrievalResult> {
+    this.calls.push(params);
+    if (this.failures > 0) {
+      this.failures -= 1;
+      // What a dead Neo4j looks like from the Worker: the client throws (§5.3).
+      throw new Error("graph-api retrieve failed: HTTP 503");
+    }
+    return {
+      hits: this.options.hits ?? [],
+      evidenceIds: this.options.evidenceIds ?? [],
+    };
+  }
 }
