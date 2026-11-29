@@ -17,7 +17,10 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     touch /tmp/nginx-test/certs/internal.example.com.key \
           /tmp/nginx-test/certs/internal.example.com.pem
   fi
+  # --add-host: nginx -t resolves `upstream graph_api { server graph-api:8000; }`
+  # at parse time; the compose-network hostname doesn't exist in a bare container.
   docker run --rm \
+    --add-host graph-api:127.0.0.1 \
     -v "$PWD/$CONF:/etc/nginx/nginx.conf:ro" \
     -v /tmp/nginx-test/certs:/etc/nginx/certs:ro \
     nginx:1.27-alpine nginx -t -c /etc/nginx/nginx.conf
