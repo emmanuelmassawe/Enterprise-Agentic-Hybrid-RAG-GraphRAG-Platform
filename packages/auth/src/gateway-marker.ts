@@ -9,32 +9,7 @@
  * distinct from INTERNAL_JWT_SECRET (used for api → graph-api JWTs).
  */
 
-const encoder = new TextEncoder();
-
-function toBase64Url(bytes: Uint8Array): string {
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function fromBase64Url(s: string): Uint8Array {
-  const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-async function hmac(secret: string, data: string): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"],
-  );
-  return new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(data)));
-}
+import { constantTimeEqual, hmacSha256, toBase64Url } from "./crypto.js";
 
 export interface GatewayMarker {
   requestId: string;
@@ -47,7 +22,7 @@ export async function signGatewayMarker(
   marker: GatewayMarker,
 ): Promise<string> {
   const data = `${marker.requestId}.${marker.tenantId}.${marker.timestamp}`;
-  const sig = toBase64Url(await hmac(secret, data));
+  const sig = toBase64Url(await hmacSha256(secret, data));
   return `${sig}.${marker.timestamp}`;
 }
 
@@ -65,14 +40,8 @@ export async function verifyGatewayMarker(
   if (!Number.isFinite(timestamp)) return false;
   if (Math.abs(now - timestamp) > maxAgeMs) return false;
   const data = `${expected.requestId}.${expected.tenantId}.${timestamp}`;
-  const expectedSig = toBase64Url(await hmac(secret, data));
-  // Constant-time compare.
-  if (sig.length !== expectedSig.length) return false;
-  let diff = 0;
-  for (let i = 0; i < sig.length; i++) {
-    diff |= sig.charCodeAt(i) ^ expectedSig.charCodeAt(i);
-  }
-  return diff === 0;
+  const expectedSig = toBase64Url(await hmacSha256(secret, data));
+  return constantTimeEqual(sig, expectedSig);
 }
 
-export { fromBase64Url };
+export { fromBase64Url } from "./crypto.js";
