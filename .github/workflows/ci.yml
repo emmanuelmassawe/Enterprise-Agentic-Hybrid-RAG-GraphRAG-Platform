@@ -74,7 +74,25 @@ jobs:
       - name: Pull the database image
         run: docker pull "$PG_TEST_IMAGE"
       - name: Apply migrations + schema contract + RLS leakage tests
-        run: bash scripts/db-test.sh
+        # The full output goes to the step log; on failure the tail is ALSO
+        # published as a check annotation, which stays readable from the API
+        # without downloading the run archive.
+        run: |
+          set +e
+          bash scripts/db-test.sh > /tmp/db-test.log 2>&1
+          rc=$?
+          cat /tmp/db-test.log
+          if [ "$rc" -ne 0 ]; then
+            {
+              echo "db-test.sh exited $rc"
+              echo "--- db-test output (tail) ---"
+              tail -n 30 /tmp/db-test.log
+              echo "--- postgres server log (tail) ---"
+              docker logs --tail 30 "$PG_TEST_CONTAINER" 2>&1 || true
+            } | tr '\n' ' ' | cut -c1-1800 > /tmp/db-fail.txt
+            echo "::error title=db-test exit $rc::$(cat /tmp/db-fail.txt)"
+          fi
+          exit "$rc"
       - name: Re-run against the same database (migrations must be idempotent)
         run: bash scripts/db-test.sh
       - name: Record the server version and remove the container
