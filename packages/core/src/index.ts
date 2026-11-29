@@ -9,8 +9,10 @@
 
 export * from "./acl.js";
 export * from "./cache-keys.js";
+export * from "./circuit-breaker.js";
 export * from "./degradation.js";
 export * from "./eval-metrics.js";
 export * from "./fusion.js";
 export * from "./normalize.js";
 export * from "./quota.js";
+export * from "./rerank.js";
