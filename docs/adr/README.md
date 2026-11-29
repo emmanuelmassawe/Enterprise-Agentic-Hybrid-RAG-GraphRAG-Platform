@@ -15,3 +15,9 @@ free number. Format: MADR-lite (Context / Decision / Consequences).
 | [0007](0007-cloudflare-queues-workflows.md) | Cloudflare Queues + Workflows for orchestration | Accepted (Locked, §2) |
 | [0008](0008-queues-delivery-spike.md) | Queues delivery-mode spike (pull consumer semantics) | Proposed — spike in Phase 1 |
 | [0009](0009-vercel-direct-to-gateway.md) | Vercel static console calls gateway directly | Accepted (Locked, §2) |
+| [0010](0010-neon-kysely-websocket-pool-dialect.md) | Neon from Workers: hand-written Kysely dialect over the WebSocket pool | Accepted |
+| [0011](0011-gemini-model-ids-and-price-verification.md) | Gemini model ids in config; prices only after page verification | Accepted |
+| [0012](0012-webhook-transport-now-handlers-in-phase-4.md) | Webhook transport in Phase 1; handlers + system role in Phase 4 | Accepted |
+| [0013](0013-pdf-parsing-without-the-ml-layout-engine.md) | PDF parsing via pymupdf4llm text path, ML layout engine disabled | Accepted |
+| [0014](0014-retrieval-filters-in-the-cache-key.md) | Retrieval filters are part of the retrieval-ids cache key | Accepted |
+| [0015](0015-eval-metrics-in-core-runner-deferred.md) | Eval metrics are pure core; the retrieval runner waits for a live corpus | Accepted |

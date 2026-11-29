@@ -17,6 +17,7 @@ export interface LogContext {
   userId?: string;
   runId?: string;
   service?: string;
+  environment?: string;
 }
 
 export interface Logger {

@@ -90,7 +90,7 @@ export const USAGE_KINDS = [
 export type UsageKind = (typeof USAGE_KINDS)[number];
 
 /** Embedding task types (agent.md §6.1). */
-export const EMBEDDING_TASKS = ["DOC", "QUERY"] as const;
+export const EMBEDDING_TASKS = ["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY"] as const;
 export type EmbeddingTask = (typeof EMBEDDING_TASKS)[number];
 
 /** Ingestion error codes (agent.md §7.4). */

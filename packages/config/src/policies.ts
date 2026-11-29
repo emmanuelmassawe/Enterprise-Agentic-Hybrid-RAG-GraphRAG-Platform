@@ -62,6 +62,23 @@ export interface RetrievalPolicy {
   maxContextTokens: number;
   earlyAbstainScore: number;
   routeWeights: Record<string, { vector: number; bm25: number; graph: number }>;
+  /** Gemini task type for query embeddings; must pair with ingestion's (§6.1). */
+  queryEmbeddingTask: string;
+  /** Per-step budgets (§8.1, §15.2): a missed budget degrades, never fails. */
+  timeouts: {
+    embedMs: number;
+    vectorMs: number;
+    bm25Ms: number;
+    graphMs: number;
+    hydrateMs: number;
+    totalMs: number;
+  };
+  /** Cache TTLs (§8.5); values are ids/scores only, never text. */
+  cache: {
+    queryEmbeddingTtlS: number;
+    retrievalIdsTtlS: number;
+    snippetChars: number;
+  };
 }
 
 export interface GuardrailsPolicy {
@@ -97,13 +114,60 @@ export interface EmailPolicy {
   maxEmailsPerDayPerTenant: number;
 }
 
+/** Ingestion tuning (agent.md §7.2-§7.4, §10.4): policies/ingestion.yaml. */
+export interface IngestionPolicy {
+  version: number;
+  parse: {
+    minTextCharsPerPage: number;
+    maxPages: number;
+    maxBytes: number;
+    requirePdfMagic: boolean;
+  };
+  chunking: {
+    splitOnHeadings: boolean;
+    targetTokensMin: number;
+    targetTokensMax: number;
+    overlapFraction: number;
+    maxChunksPerDocument: number;
+  };
+  embedding: {
+    task: string;
+    dims: number;
+    normalize: boolean;
+    truncateDims: boolean;
+    batchSize: number;
+    reuseByContentHash: boolean;
+  };
+  scan: {
+    quarantineFlag: string;
+    maxFlagsPerChunk: number;
+    injectionPatterns: string[];
+    secretPatterns: string[];
+    piiPatterns: string[];
+  };
+  retry: {
+    maxAttempts: number;
+    backoffBaseMs: number;
+    backoffMaxMs: number;
+    transientErrorCodes: string[];
+  };
+  worker: {
+    maxConcurrentDocuments: number;
+    visibilityTimeoutS: number;
+    heartbeatS: number;
+    pollIdleMs: number;
+    pollBusyMs: number;
+  };
+}
+
 export type PolicyName =
   | "plans"
   | "hitl"
   | "retrieval"
   | "guardrails"
   | "prices"
-  | "email";
+  | "email"
+  | "ingestion";
 
 const ajv = new Ajv2020({ strict: true });
 

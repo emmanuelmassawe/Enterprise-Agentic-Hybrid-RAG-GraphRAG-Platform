@@ -1,9 +1,14 @@
 # Prices (agent.md §14). Never hard-code prices in code; verify against
 # provider pricing pages and update reviewedAt on each review (§0.4).
-version: 1
+#
+# Unit convention: `microUsdPerUnit` is micro-USD (1e-6 USD) per ONE unit, so a
+# provider's "per 1M tokens" USD price is written here unchanged
+# ($0.15 per 1M input tokens -> 0.15 micro-USD per input token).
+version: 2
 currency: USD
 reviewedAt: "2026-11-29"
 prices:
+  # ── Cloudflare Workers AI (§3.4, verified against the spec's cited pages) ──
   - provider: cloudflare-workers-ai
     model: "@cf/baai/bge-reranker-base"
     unit: input_tokens
@@ -16,5 +21,65 @@ prices:
     model: "@cf/meta/llama-guard-3-8b"
     unit: output_tokens
     microUsdPerUnit: 0.030
-  # Gemini prices are intentionally NOT listed here until verified against
-  # the live pricing page (agent.md §14.2). Add them in Phase 1.
+
+  # ── Gemini (Google AI Studio "Gemini Developer API pricing", fetched
+  #    2026-11-29: https://aistudio.google.com/docs/pricing). Paid-tier rates;
+  #    the free tier is $0 but is BLOCKED for tenant data in prod (§13.3), so
+  #    metering must never assume it.
+  #
+  #    Embeddings. `gemini-embedding-001` is the Matryoshka text model the
+  #    platform defaults to (§6.1: 3072 -> 768 truncation, L2-normalized).
+  - provider: google
+    model: gemini-embedding-001
+    unit: input_tokens
+    microUsdPerUnit: 0.15
+  - provider: google
+    model: gemini-embedding-2
+    unit: input_tokens
+    microUsdPerUnit: 0.20
+
+  #    Flash-Lite tier: MODEL_ROUTER / cheap MODEL_SYNTH (§13.1).
+  #    NOTE `gemini-2.5-flash` is deprecated: from 2026-12-01 requests to it
+  #    auto-route to `gemini-3.5-flash-lite` and bill at that model's rates,
+  #    which are the numbers recorded for it here.
+  - provider: google
+    model: gemini-3.5-flash-lite
+    unit: input_tokens
+    microUsdPerUnit: 0.30
+  - provider: google
+    model: gemini-3.5-flash-lite
+    unit: output_tokens
+    microUsdPerUnit: 2.50
+  - provider: google
+    model: gemini-2.5-flash
+    unit: input_tokens
+    microUsdPerUnit: 0.30
+  - provider: google
+    model: gemini-2.5-flash
+    unit: output_tokens
+    microUsdPerUnit: 2.50
+  - provider: google
+    model: gemini-3.1-flash-lite
+    unit: input_tokens
+    microUsdPerUnit: 0.25
+  - provider: google
+    model: gemini-3.1-flash-lite
+    unit: output_tokens
+    microUsdPerUnit: 1.50
+
+  #    Flash tier: MODEL_EXTRACT / MODEL_JUDGE (§13.1).
+  #    TIME-LIMITED PRICE: $0.75/$3.75 per 1M through 2026-12-31, then
+  #    $1.50/$7.50 from 2027-01-01 — re-review before that date (§0.4).
+  - provider: google
+    model: gemini-3.8-flash
+    unit: input_tokens
+    microUsdPerUnit: 0.75
+  - provider: google
+    model: gemini-3.8-flash
+    unit: output_tokens
+    microUsdPerUnit: 3.75
+
+  # Cloudflare Queues / R2 / Workers CPU are platform costs tracked by the
+  # Cloudflare dashboard, not per-call metering rows (§14.1). A model with no
+  # row here is metered at cost 0 with `unit_price_snapshot.missing = true`, so
+  # unmetered spend is visible instead of silently reporting $0 (§14.2).

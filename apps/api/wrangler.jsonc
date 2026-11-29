@@ -4,11 +4,62 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   // PRIVATE Worker (agent.md §5.1): no routes, workers_dev=false. Reachable
-  // only through the gateway's service binding (and same-account
-  // Workflows/cron). The gateway-signed marker is verified on every request.
+  // only through the gateway's service binding (and same-account Workflows/cron).
   "workers_dev": false,
   "routes": [],
   "vars": {
-    "ENVIRONMENT": "dev"
-  }
+    "ENVIRONMENT": "dev",
+    "LLM_TIER": "free",
+    "R2_BUCKET": "platform-docs",
+    "R2_PRESIGN_TTL_S": "900",
+    "EMBED_DIMS": "768",
+    "LEXICAL_ADAPTER": "tsvector"
+  },
+  // Explicit runaway-cost caps (§20.2).
+  "limits": {
+    "cpu_ms": 30000,
+    "subrequests": 50
+  },
+  // Caches hold ids/vectors only, never answer text (§4.4 rule 5).
+  // Placeholder ids: real values are set per environment by infra/terraform
+  // (Phase 1 deploy step) or `wrangler kv namespace create CACHE`.
+  "kv_namespaces": [
+    { "binding": "CACHE", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }
+  ],
+  "queues": {
+    // Producers: metering + webhooks (§4.6).
+    "producers": [
+      { "binding": "EVENTS_QUEUE", "queue": "events" },
+      { "binding": "WEBHOOKS_QUEUE", "queue": "webhooks" },
+      // The Ingestion Workflow enqueues here; ingest-worker PULLS from it over
+      // outbound HTTPS (no inbound route on Oracle) — §4.6, ADR-0007/0008.
+      { "binding": "INGEST_JOBS_QUEUE", "queue": "ingest-jobs" }
+    ],
+    // Push consumers are handled by this Worker's queue() handler, which
+    // dispatches on batch.queue. Batch ≤ 100 (§4.6).
+    "consumers": [
+      {
+        "queue": "events",
+        "max_batch_size": 100,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "retry_delay": 60
+      },
+      {
+        "queue": "webhooks",
+        "max_batch_size": 50,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "retry_delay": 60
+      }
+    ]
+  },
+  // Ingestion Workflow (§4.5 A.4): enqueue + waitForEvent('ingest-done').
+  "workflows": [
+    {
+      "binding": "INGESTION_WORKFLOW",
+      "workflow_name": "platform-ingestion",
+      "class_name": "IngestionWorkflow"
+    }
+  ]
 }

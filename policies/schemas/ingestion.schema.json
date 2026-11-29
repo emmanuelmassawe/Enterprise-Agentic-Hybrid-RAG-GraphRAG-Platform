@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ingestion",
+  "type": "object",
+  "required": ["version", "parse", "chunking", "embedding", "scan", "retry", "worker"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "number" },
+    "parse": {
+      "type": "object",
+      "required": ["minTextCharsPerPage", "maxPages", "maxBytes", "requirePdfMagic"],
+      "additionalProperties": false,
+      "properties": {
+        "minTextCharsPerPage": { "type": "integer", "minimum": 0 },
+        "maxPages": { "type": "integer", "minimum": 1 },
+        "maxBytes": { "type": "integer", "minimum": 1 },
+        "requirePdfMagic": { "type": "boolean" }
+      }
+    },
+    "chunking": {
+      "type": "object",
+      "required": [
+        "splitOnHeadings",
+        "targetTokensMin",
+        "targetTokensMax",
+        "overlapFraction",
+        "maxChunksPerDocument"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "splitOnHeadings": { "type": "boolean" },
+        "targetTokensMin": { "type": "integer", "minimum": 1 },
+        "targetTokensMax": { "type": "integer", "minimum": 2 },
+        "overlapFraction": { "type": "number", "minimum": 0, "maximum": 0.5 },
+        "maxChunksPerDocument": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "embedding": {
+      "type": "object",
+      "required": ["task", "dims", "normalize", "truncateDims", "batchSize", "reuseByContentHash"],
+      "additionalProperties": false,
+      "properties": {
+        "task": { "enum": ["RETRIEVAL_DOCUMENT", "SEMANTIC_SIMILARITY", "CLASSIFICATION", "CLUSTERING"] },
+        "dims": { "type": "integer", "minimum": 1, "maximum": 3072 },
+        "normalize": { "type": "boolean" },
+        "truncateDims": { "type": "boolean" },
+        "batchSize": { "type": "integer", "minimum": 1, "maximum": 2048 },
+        "reuseByContentHash": { "type": "boolean" }
+      }
+    },
+    "scan": {
+      "type": "object",
+      "required": ["quarantineFlag", "maxFlagsPerChunk", "injectionPatterns", "secretPatterns", "piiPatterns"],
+      "additionalProperties": false,
+      "properties": {
+        "quarantineFlag": { "type": "string", "minLength": 1 },
+        "maxFlagsPerChunk": { "type": "integer", "minimum": 1 },
+        "injectionPatterns": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "secretPatterns": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "piiPatterns": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "retry": {
+      "type": "object",
+      "required": ["maxAttempts", "backoffBaseMs", "backoffMaxMs", "transientErrorCodes"],
+      "additionalProperties": false,
+      "properties": {
+        "maxAttempts": { "type": "integer", "minimum": 1 },
+        "backoffBaseMs": { "type": "integer", "minimum": 0 },
+        "backoffMaxMs": { "type": "integer", "minimum": 0 },
+        "transientErrorCodes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "needs_ocr",
+              "corrupt_pdf",
+              "too_large",
+              "llm_rate_limited",
+              "llm_invalid_output",
+              "graph_unavailable",
+              "llm_budget_exhausted",
+              "internal"
+            ]
+          }
+        }
+      }
+    },
+    "worker": {
+      "type": "object",
+      "required": [
+        "maxConcurrentDocuments",
+        "visibilityTimeoutS",
+        "heartbeatS",
+        "pollIdleMs",
+        "pollBusyMs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "maxConcurrentDocuments": { "type": "integer", "minimum": 1 },
+        "visibilityTimeoutS": { "type": "integer", "minimum": 30 },
+        "heartbeatS": { "type": "integer", "minimum": 1 },
+        "pollIdleMs": { "type": "integer", "minimum": 100 },
+        "pollBusyMs": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

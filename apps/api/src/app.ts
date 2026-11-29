@@ -1,40 +1,31 @@
 import { Hono } from "hono";
 import { verifyGatewayMarker } from "@platform/auth";
-import { problemResponse, TenantContextSchema } from "@platform/contracts";
-import { createLogger, type Logger } from "@platform/observability";
-import type { ApiEnv } from "./env.js";
+import { TenantContextSchema, problemResponse } from "@platform/contracts";
+import type { ApiApp, ApiVariables } from "./context.js";
+import { scopeFromContext } from "./context.js";
+import type { ApiDeps } from "./deps.js";
+import { documentsRouter } from "./routes/documents.js";
+import { searchRouter } from "./routes/search.js";
+import { usageRouter } from "./routes/usage.js";
 
 /**
- * Private api Worker (agent.md §5.1): no public route. Every request must
- * carry a valid gateway-signed marker (HMAC over requestId+tenantId+ts);
- * without it the request is rejected. Trusted headers (X-Tenant-Id, …)
- * are set by the gateway only — the gateway strips client-supplied ones.
+ * Private api Worker (agent.md §5.1): no public route, every business request
+ * must carry a valid gateway-signed marker. Trusted headers (X-Tenant-Id, …)
+ * are set by the gateway only; the gateway strips client-supplied copies.
  *
- * Phase 0 routes: health probes, warmup stub, ping (tenant-context echo
- * for the gateway→api acceptance test). Feature routes land in their
- * phase (documents/search Phase 1, agent Phase 3, …).
+ * Liveness/readiness probes are exempt from the marker check: they disclose no
+ * tenant data and must stay reachable for orchestrators (§5.3, §20.2).
  */
-export interface ApiDeps {
-  env: ApiEnv;
-  logger: Logger;
-}
 
-/** Validated tenant context set by the auth middleware (§5.1). */
-export interface ApiTenantContext {
-  tenantId: string;
-  userId: string;
-  role: string;
-  plan: string;
-  requestId: string;
-}
-
-type ApiVariables = { tenantContext: ApiTenantContext };
-type ApiApp = Hono<{ Variables: ApiVariables }>;
+const PUBLIC_PATHS = new Set(["/healthz", "/readyz"]);
 
 export function createApiApp(deps: ApiDeps): ApiApp {
   const app = new Hono<{ Variables: ApiVariables }>();
 
   app.use("*", async (c, next) => {
+    const path = new URL(c.req.url).pathname;
+    if (PUBLIC_PATHS.has(path)) return next();
+
     const req = c.req.raw;
     const requestId = req.headers.get("x-request-id") ?? "";
     const tenantId = req.headers.get("x-tenant-id") ?? "";
@@ -47,11 +38,9 @@ export function createApiApp(deps: ApiDeps): ApiApp {
       requestId,
       tenantId,
     });
-    if (!ok) {
-      return problemResponse("forbidden", "invalid gateway marker");
-    }
+    if (!ok) return problemResponse("forbidden", "invalid gateway marker");
 
-    // Validate the trusted tenant context (defense in depth).
+    // Validate the trusted tenant context (defense in depth, §12.1).
     const ctx = TenantContextSchema.safeParse({
       tenantId,
       userId: req.headers.get("x-user-id") ?? "",
@@ -59,42 +48,57 @@ export function createApiApp(deps: ApiDeps): ApiApp {
       plan: req.headers.get("x-plan") ?? "free",
       requestId,
     });
-    if (!ctx.success) {
-      return problemResponse("validation_failed", "invalid tenant context");
-    }
+    if (!ctx.success) return problemResponse("validation_failed", "invalid tenant context");
+
     c.set("tenantContext", ctx.data);
     await next();
   });
 
+  // ── Probes ──────────────────────────────────────────────────────────────
   app.get("/healthz", (c) =>
-    c.json({ status: "ok", version: "0.1.0", time: new Date().toISOString() }),
+    c.json({ status: "ok", version: "0.2.0", time: new Date().toISOString() }),
   );
 
-  app.get("/readyz", (c) =>
-    c.json({ status: "ready", checks: { api: "ok" } }),
-  );
-
-  // Best-effort warm-up (agent.md §15.4). Phase 0 stub: reports warmed
-  // without touching Neon (Neon wiring lands in Phase 1).
-  app.post("/v1/warmup", (c) =>
-    c.json({ warmed: true, latencyMs: 0 }),
-  );
-
-  // Tenant-context echo — proves the gateway→api path end to end.
-  app.get("/v1/ping", (c) => {
-    const ctx = c.get("tenantContext");
-    return c.json({ pong: true, tenant: ctx });
+  app.get("/readyz", async (c) => {
+    const dbOk = await deps.backend.health.ping().catch(() => false);
+    const checks = { api: "ok" as const, database: dbOk ? ("ok" as const) : ("fail" as const) };
+    const ready = dbOk;
+    return c.json({ status: ready ? "ready" : "not_ready", checks }, ready ? 200 : 503);
   });
 
-  // Feature routes are added in their phase; unknown paths 404.
-  app.all("*", () => problemResponse("not_found", "route not found"));
+  // Best-effort warm-up (§15.4): wakes Neon and touches the tenant's hot rows.
+  // Rate-limited at the gateway; performs no LLM call and returns no data.
+  app.post("/v1/warmup", async (c) => {
+    const scope = scopeFromContext(c.get("tenantContext"));
+    try {
+      const warm = await deps.backend.health.warm(scope.tenantId);
+      return c.json({ warmed: true, latencyMs: warm.latencyMs });
+    } catch {
+      // Warm-up is best-effort: a failure must never break the console (§15.4).
+      return c.json({ warmed: false, latencyMs: 0 });
+    }
+  });
+
+  // Tenant-context echo — proves the gateway→api path end to end (§21 P0).
+  app.get("/v1/ping", (c) => c.json({ pong: true, tenant: c.get("tenantContext") }));
+
+  // ── Feature routes (Phase 1) ────────────────────────────────────────────
+  app.route("/v1/documents", documentsRouter(deps));
+  app.route("/v1/search", searchRouter(deps));
+  app.route("/v1/usage", usageRouter(deps));
+
+  app.notFound(() => problemResponse("not_found", "route not found"));
+
+  app.onError((error, c) => {
+    // Log the shape, never the message: provider/SQL errors can carry content
+    // fragments (§12.4). Request id ties it to the gateway's log line.
+    const requestId = c.req.raw.headers.get("x-request-id") ?? "";
+    deps.logger.error("unhandled api error", {
+      requestId,
+      name: error instanceof Error ? error.name : "unknown",
+    });
+    return problemResponse("internal", "internal error");
+  });
 
   return app;
-}
-
-export function createProductionApi(env: ApiEnv): ApiApp {
-  return createApiApp({
-    env,
-    logger: createLogger({ service: "api" }),
-  });
 }

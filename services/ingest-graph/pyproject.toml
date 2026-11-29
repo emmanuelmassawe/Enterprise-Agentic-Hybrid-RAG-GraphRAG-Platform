@@ -3,15 +3,25 @@ name = "ingest-graph"
 version = "0.1.0"
 description = "Graph service: graph-api (reads) + ingest-worker (queue consumer) — agent.md §4.3, ADR-0006"
 requires-python = ">=3.11"
+# Versions verified against the live registries on 2026-11-29 and pinned to the
+# minor line (§0.1 rule 8). The Python side of the ingestion pipeline (§7.2):
+#   boto3       -> R2 S3 API (fetch/persist artifacts, §4.4)
+#   psycopg     -> Neon (binary driver + psycopg_pool connection pool, §9)
+#   pymupdf4llm -> PDF -> Markdown with headings + page numbers (§7.2 stage 2)
+#   pyyaml      -> policies/*.yaml is data, read by both runtimes (§17 rule 4)
 dependencies = [
   "fastapi>=0.115",
   "uvicorn>=0.32",
   "pydantic>=2.9",
   "pydantic-settings>=2.6",
   "structlog>=24.4",
-  "httpx>=0.28",
+  "httpx>=0.28,<1",
   "neo4j>=5.27",
   "tenacity>=9.0",
+  "boto3~=1.44",
+  "psycopg[binary,pool]~=3.3",
+  "pymupdf4llm~=2.2",
+  "pyyaml~=6.0",
 ]
 
 [project.optional-dependencies]
@@ -20,6 +30,8 @@ dev = [
   "pytest-asyncio>=0.24",
   "ruff>=0.8",
   "pyright>=1.1.390",
+  "boto3-stubs[s3]~=1.44",
+  "types-pyyaml~=6.0.12",
 ]
 
 [build-system]
@@ -31,6 +43,7 @@ packages = ["src/ingest_graph"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.ruff]
@@ -51,3 +64,6 @@ typeCheckingMode = "strict"
 venvPath = "."
 venv = ".venv"
 include = ["src", "tests"]
+# `src` layout + tests/ has no __init__.py, so resolve both directly instead of
+# through the editable install in .venv (which needs py.typed to be trusted).
+extraPaths = ["src", "tests"]
