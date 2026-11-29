@@ -99,4 +99,9 @@ run_owner -f - < "$TESTS_DIR/seed_two_tenants.sql"
 log "running RLS leakage tests as app_user"
 run_app -f - < "$TESTS_DIR/rls_leakage.sql"
 
+# Owner, not app_user: it creates two throwaway tenants, and FORCE ROW LEVEL
+# SECURITY means the owner is tenant-filtered all the same (the file asserts it).
+log "measuring filtered ANN recall (pgvector iterative scan)"
+run_owner -f - < "$TESTS_DIR/filtered_ann_recall.sql"
+
 log "ALL DB TESTS PASSED"
