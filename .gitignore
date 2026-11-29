@@ -1,0 +1,47 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+.turbo/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright-cache/
+
+# Env & secrets (never commit real values)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local infra state
+infra/oracle/data/
+infra/oracle/.env
+*.sqlite
+*.sqlite-journal
+
+# Tooling
+.wrangler/
+.dev.vars
+.vercel/
+.next/
+out/
+
+# Evals reports
+evals/reports/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

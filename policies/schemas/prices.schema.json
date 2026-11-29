@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "prices",
+  "type": "object",
+  "required": ["version", "currency", "reviewedAt", "prices"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "number" },
+    "currency": { "type": "string", "minLength": 1 },
+    "reviewedAt": { "type": "string", "minLength": 1 },
+    "prices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["provider", "model", "unit", "microUsdPerUnit"],
+        "additionalProperties": false,
+        "properties": {
+          "provider": { "type": "string", "minLength": 1 },
+          "model": { "type": "string", "minLength": 1 },
+          "unit": { "type": "string", "minLength": 1 },
+          "microUsdPerUnit": { "type": "number", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

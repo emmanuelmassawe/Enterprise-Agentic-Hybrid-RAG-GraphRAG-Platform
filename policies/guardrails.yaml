@@ -1,0 +1,56 @@
+# Guardrails (agent.md §10). Tier-0 always; Tier-1/2 selective (§10.3).
+# failOpen=false means fail-closed (block/escalate) on guard errors.
+version: 1
+guards:
+  - id: input-size-format
+    stage: input
+    tier: 0
+    action: block
+    failOpen: false
+  - id: input-injection-heuristics
+    stage: input
+    tier: 0
+    action: flag
+    failOpen: true
+  - id: input-pii-secrets
+    stage: input
+    tier: 0
+    action: redact
+    failOpen: false
+  - id: input-safety-classifier
+    stage: input
+    tier: 1
+    action: block
+    failOpen: false
+  - id: ingest-injection-scan
+    stage: ingest
+    tier: 0
+    action: flag
+    failOpen: false
+  - id: retrieval-quarantine
+    stage: retrieval
+    tier: 0
+    action: flag
+    failOpen: false
+  - id: output-citation-validator
+    stage: output
+    tier: 0
+    action: block
+    failOpen: false
+  - id: output-groundedness
+    stage: output
+    tier: 2
+    action: escalate
+    failOpen: true
+  - id: output-pii-leak-scan
+    stage: output
+    tier: 0
+    action: redact
+    failOpen: false
+  - id: tool-policy-check
+    stage: tool
+    tier: 0
+    action: block
+    failOpen: false
+tier1InvocationRateMax: 0.10
+falsePositiveRateMax: 0.01

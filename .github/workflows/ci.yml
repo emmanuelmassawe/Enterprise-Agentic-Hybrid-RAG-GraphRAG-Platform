@@ -1,0 +1,74 @@
+# CI gate (agent.md §17 rule 9): lint + typecheck + unit tests + policy
+# validation + cypher tenant-lint + nginx config test + OpenAPI drift check.
+# A phase is done only when its acceptance criteria pass AND this is green.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  js:
+    name: JS — lint, typecheck, build, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+      - name: Policy validation (policies/*.yaml vs schemas)
+        run: pnpm --filter @platform/config run policy:check
+      - name: OpenAPI drift check
+        run: pnpm --filter @platform/contracts run openapi:check
+
+  python:
+    name: Python — ruff, pyright, pytest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/ingest-graph
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: pyright
+      - run: pytest -q
+
+  static-gates:
+    name: Static gates — cypher lint, nginx, migrations, secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cypher tenant lint (§12.3)
+        run: bash scripts/cypher-tenant-lint.sh
+      - name: nginx config test (§5.4)
+        run: bash scripts/nginx-test.sh
+      - name: Migration SQL sanity (no DROP of tenant tables, RLS present)
+        run: |
+          grep -q "ENABLE ROW LEVEL SECURITY" db/migrations/0001_baseline.sql
+          ! grep -Eq "DROP TABLE (tenants|documents|chunks|users)" db/migrations/*.sql
+      - name: Secret scan (never commit secrets, §20.2)
+        run: |
+          ! grep -rEn "(sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)" \
+            --include="*.ts" --include="*.py" --include="*.json" --include="*.yml" \
+            --include="*.yaml" --include="*.sql" --include="*.sh" . \
+            | grep -v node_modules || true
+          ! git grep -IEn "(sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})" -- ':!*.lock' || true

@@ -1,0 +1,20 @@
+# Prices (agent.md §14). Never hard-code prices in code; verify against
+# provider pricing pages and update reviewedAt on each review (§0.4).
+version: 1
+currency: USD
+reviewedAt: "2026-11-29"
+prices:
+  - provider: cloudflare-workers-ai
+    model: "@cf/baai/bge-reranker-base"
+    unit: input_tokens
+    microUsdPerUnit: 0.003
+  - provider: cloudflare-workers-ai
+    model: "@cf/meta/llama-guard-3-8b"
+    unit: input_tokens
+    microUsdPerUnit: 0.484
+  - provider: cloudflare-workers-ai
+    model: "@cf/meta/llama-guard-3-8b"
+    unit: output_tokens
+    microUsdPerUnit: 0.030
+  # Gemini prices are intentionally NOT listed here until verified against
+  # the live pricing page (agent.md §14.2). Add them in Phase 1.

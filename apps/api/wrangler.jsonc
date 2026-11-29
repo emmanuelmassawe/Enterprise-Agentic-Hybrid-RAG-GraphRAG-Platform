@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "platform-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // PRIVATE Worker (agent.md §5.1): no routes, workers_dev=false. Reachable
+  // only through the gateway's service binding (and same-account
+  // Workflows/cron). The gateway-signed marker is verified on every request.
+  "workers_dev": false,
+  "routes": [],
+  "vars": {
+    "ENVIRONMENT": "dev"
+  }
+}

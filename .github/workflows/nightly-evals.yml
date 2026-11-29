@@ -1,0 +1,33 @@
+# Nightly full eval run (agent.md §16.3). Phase 0: placeholder that only
+# validates the eval dataset format; retrieval/groundedness/red-team suites
+# are wired in Phases 1-3. CI smoke (≤20 cases) runs on PRs from Phase 3.
+name: nightly-evals
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate golden dataset format
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          for p in pathlib.Path("evals").rglob("*.jsonl"):
+              for i, line in enumerate(p.read_text().splitlines(), 1):
+                  if not line.strip():
+                      continue
+                  rec = json.loads(line)
+                  assert "id" in rec and "tenant_id" in rec, f"{p}:{i} missing id/tenant_id"
+          print("eval datasets: OK")
+          PY

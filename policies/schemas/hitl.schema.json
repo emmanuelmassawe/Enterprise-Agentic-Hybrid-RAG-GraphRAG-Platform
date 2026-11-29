@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "hitl",
+  "type": "object",
+  "required": ["version", "tiers", "escalation"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "number" },
+    "tiers": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "type": "object",
+        "required": [
+          "tier",
+          "requiresApproval",
+          "requiresSecondApprover",
+          "requiresStepUpAuth",
+          "expiryHours"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "tier": { "enum": ["T0", "T1", "T2", "T3"] },
+          "requiresApproval": { "type": "boolean" },
+          "requiresSecondApprover": { "type": "boolean" },
+          "requiresStepUpAuth": { "type": "boolean" },
+          "expiryHours": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "escalation": {
+      "type": "object",
+      "required": [
+        "guardFlag",
+        "injectionSuspected",
+        "firstTimeRecipient",
+        "externalDomain",
+        "bulkThreshold",
+        "lowConfidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "guardFlag": { "type": "boolean" },
+        "injectionSuspected": { "type": "boolean" },
+        "firstTimeRecipient": { "type": "boolean" },
+        "externalDomain": { "type": "boolean" },
+        "bulkThreshold": { "type": "number", "minimum": 1 },
+        "lowConfidence": { "type": "boolean" }
+      }
+    }
+  }
+}

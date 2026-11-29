@@ -1,0 +1,56 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+/**
+ * CSP gate (agent.md §4.7): connect-src must contain ONLY 'self', the API
+ * origin, and the AuthProvider origins. No wildcard, no *.vercel.app.
+ */
+const here = dirname(fileURLToPath(import.meta.url));
+const vercel = JSON.parse(readFileSync(resolve(here, "../vercel.json"), "utf8")) as {
+  headers: Array<{ headers: Array<{ key: string; value: string }> }>;
+};
+
+function header(key: string): string {
+  for (const group of vercel.headers) {
+    for (const h of group.headers) {
+      if (h.key === key) return h.value;
+    }
+  }
+  throw new Error(`missing header ${key}`);
+}
+
+function directive(csp: string, name: string): string[] {
+  const part = csp.split(";").map((s) => s.trim()).find((s) => s.startsWith(`${name} `));
+  if (!part) return [];
+  return part.split(/\s+/).slice(1);
+}
+
+describe("vercel.json CSP", () => {
+  it("locks down connect-src to self + API + auth origins", () => {
+    const connect = directive(header("Content-Security-Policy"), "connect-src");
+    expect(connect).toContain("'self'");
+    expect(connect).toContain("https://api.example.com");
+    expect(connect.some((o) => o.includes("clerk.accounts.dev"))).toBe(true);
+    for (const origin of connect) {
+      expect(origin).not.toBe("*");
+      expect(origin).not.toContain("*.vercel.app");
+      expect(origin === "'self'" || origin.startsWith("https://")).toBe(true);
+    }
+  });
+
+  it("disables objects, base, and framing", () => {
+    const csp = header("Content-Security-Policy");
+    expect(directive(csp, "object-src")).toEqual(["'none'"]);
+    expect(directive(csp, "base-uri")).toEqual(["'none'"]);
+    expect(directive(csp, "frame-ancestors")).toEqual(["'none'"]);
+    expect(directive(csp, "default-src")).toEqual(["'self'"]);
+  });
+
+  it("sets transport and sniffing protections", () => {
+    expect(header("Strict-Transport-Security")).toContain("max-age=");
+    expect(header("X-Content-Type-Options")).toBe("nosniff");
+    expect(header("Referrer-Policy")).toBe("no-referrer");
+  });
+});

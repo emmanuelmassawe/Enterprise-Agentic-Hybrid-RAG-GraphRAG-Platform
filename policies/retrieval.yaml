@@ -1,0 +1,23 @@
+# Retrieval tuning (agent.md §8). All knobs are data, not code constants.
+version: 1
+vectorK: 40
+bm25K: 40
+graphK: 20
+rrfK: 60
+fusionTopN: 40
+rerankTopK: 8
+maxContextTokens: 6000
+earlyAbstainScore: 0.15
+routeWeights:
+  lookup:
+    vector: 1.0
+    bm25: 1.0
+    graph: 0.0
+  relational:
+    vector: 1.0
+    bm25: 1.0
+    graph: 1.5
+  global:
+    vector: 1.0
+    bm25: 0.5
+    graph: 0.5

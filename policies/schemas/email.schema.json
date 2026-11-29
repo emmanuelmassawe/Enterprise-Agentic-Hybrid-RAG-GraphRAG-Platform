@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "email",
+  "type": "object",
+  "required": [
+    "version",
+    "requireApproval",
+    "allowedDomains",
+    "maxRecipientsPerEmail",
+    "maxEmailsPerDayPerTenant"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "number" },
+    "requireApproval": { "type": "boolean" },
+    "allowedDomains": { "type": "array", "items": { "type": "string" } },
+    "maxRecipientsPerEmail": { "type": "number", "minimum": 1 },
+    "maxEmailsPerDayPerTenant": { "type": "number", "minimum": 0 }
+  }
+}

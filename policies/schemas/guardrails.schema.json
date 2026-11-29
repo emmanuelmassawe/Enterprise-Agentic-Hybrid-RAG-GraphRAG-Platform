@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "guardrails",
+  "type": "object",
+  "required": ["version", "guards", "tier1InvocationRateMax", "falsePositiveRateMax"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "number" },
+    "guards": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "stage", "tier", "action", "failOpen"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "stage": { "enum": ["input", "ingest", "retrieval", "output", "tool"] },
+          "tier": { "enum": [0, 1, 2] },
+          "action": { "enum": ["allow", "flag", "redact", "block", "escalate"] },
+          "failOpen": { "type": "boolean" }
+        }
+      }
+    },
+    "tier1InvocationRateMax": { "type": "number", "minimum": 0, "maximum": 1 },
+    "falsePositiveRateMax": { "type": "number", "minimum": 0, "maximum": 1 }
+  }
+}

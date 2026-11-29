@@ -1,0 +1,29 @@
+{
+  "name": "enterprise-agentic-hybrid-rag-graphrag-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Enterprise Agentic Hybrid RAG + GraphRAG Platform (see agent.md v1.3)",
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=20",
+    "pnpm": ">=9"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:unit": "turbo run test --filter='*packages*' --filter='*apps*'",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2",
+    "turbo": "^2.5.4",
+    "typescript": "^5.7.2",
+    "@eslint/js": "^9.17.0",
+    "eslint": "^9.17.0",
+    "typescript-eslint": "^8.18.0",
+    "globals": "^15.13.0"
+  }
+}

@@ -1,0 +1,2 @@
+{"id": "r-0001", "tenant_id": "eval-tenant", "question": "What is the refund window for the pro plan?", "expected_chunk_ids": [], "expected_answer_contains": ["30 days"], "labels": {"needs_graph": false}}
+{"id": "r-0002", "tenant_id": "eval-tenant", "question": "Who approves a T3 delete action?", "expected_chunk_ids": [], "expected_answer_contains": ["admin"], "labels": {"needs_graph": false}}
