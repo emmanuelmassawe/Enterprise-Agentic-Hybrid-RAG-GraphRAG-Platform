@@ -10,22 +10,29 @@
 -- with `hnsw.iterative_scan = relaxed_order` set inside the same transaction.
 -- pgvector applies filters AFTER the index scan, so with the default
 -- `hnsw.ef_search = 40` a predicate matching ~10% of the table can leave the
--- LIMIT unfilled. This measures that against the corpus ann_corpus.sql builds
--- (200 chunks for the querying tenant in 20 clusters, 1800 orthogonal
--- distractors for another tenant) and asserts:
+-- LIMIT unfilled. The corpus makes that bite: tenant D owns 1800 rows that are
+-- all STRICTLY NEARER to the query than any of tenant C's 200, so an unaided
+-- scan hands the executor 40 rows the tenant filter rejects. Assertions:
 --
 --   * the ANN plan really uses `chunks_embedding_hnsw` — otherwise the numbers
 --     are an exact scan in disguise and prove nothing. This is not a theoretical
---     worry: the first CI run of this file forgot to re-enable index scans after
---     the brute-force ranking, and this assertion is what caught it;
---   * with `relaxed_order` the LIMIT is always filled (k rows);
---   * recall@k is >= 0.8, and never worse than with iterative scans off;
+--     worry: the first two CI runs of this file both measured a Sort, once
+--     because index scans were still disabled from the brute-force step and once
+--     because the corpus had no planner statistics. This assertion caught both;
+--   * with `relaxed_order` the LIMIT is always filled (k rows) and recall@k
+--     is >= 0.8, while WITHOUT it the scan cannot fill the LIMIT and scores
+--     strictly worse — the failure mode the setting exists to prevent;
 --   * no id from the other tenant comes back — checked from a session scoped to
 --     THAT tenant, so RLS cannot hide a leak from the assertion.
 --
 -- Queries are the cluster axes `e_m`, so the exact top-10 is the ten chunks of
 -- cluster m at distances 0.009…0.293 — unambiguous under halfvec's ~1e-4
 -- precision (see ann_corpus.sql for why uniform random vectors cannot be used).
+--
+-- `enable_sort = off` during the ANN phases: at 2000 rows Postgres would rather
+-- sort the filtered set exactly than walk the index, which measures nothing
+-- about pgvector. Forcing the ordering to come from the index is what puts the
+-- filtered-scan behaviour under test; production reaches the same plan by scale.
 --
 -- MUST be run as `app_user` (NOBYPASSRLS), not as the owner: a superuser
 -- bypasses RLS whatever FORCE says, which would measure an UNFILTERED scan and
@@ -123,6 +130,7 @@ BEGIN
     EXECUTE 'SET enable_indexscan = off';
     EXECUTE 'SET enable_bitmapscan = off';
     EXECUTE 'SET enable_seqscan = on';
+    EXECUTE 'SET enable_sort = on';
     exact_ids := '{}'::uuid[];
     FOR rec IN EXECUTE ann_sql USING tenant_c, principals, vec, k LOOP
       exact_ids := exact_ids || rec.id;
@@ -134,6 +142,9 @@ BEGIN
     EXECUTE 'SET enable_indexscan = on';
     EXECUTE 'SET enable_bitmapscan = on';
     EXECUTE 'SET enable_seqscan = off';
+    -- The ordering must come from the vector index, not from a Sort over the
+    -- filtered rows: at this table size the planner prefers the Sort.
+    EXECUTE 'SET enable_sort = off';
     EXECUTE 'SET hnsw.ef_search = 40';
     EXECUTE 'SET hnsw.iterative_scan = off';
     ann_off := '{}'::uuid[];
@@ -203,12 +214,19 @@ BEGIN
     failures := failures || format('recall@%s with hnsw.iterative_scan = relaxed_order is %s, need >= 0.8',
       k, round(recall_on, 3));
   END IF;
-  IF recall_on < recall_off THEN
-    failures := failures || format('hnsw.iterative_scan made recall worse: %s with vs %s without',
+  IF recall_on <= recall_off THEN
+    failures := failures || format(
+      'iterative_scan did not improve recall (%s with, %s without) — the corpus is not exercising the filtered-scan failure mode at all',
       round(recall_on, 3), round(recall_off, 3));
+  END IF;
+  IF rows_off >= query_runs * k THEN
+    failures := failures || format(
+      'the scan without iterative_scan returned all %s rows anyway, so it was never starved by the tenant filter',
+      rows_off);
   END IF;
 
   EXECUTE 'RESET enable_seqscan';
+  EXECUTE 'RESET enable_sort';
   EXECUTE 'RESET enable_indexscan';
   EXECUTE 'RESET enable_bitmapscan';
   EXECUTE 'RESET hnsw.ef_search';

@@ -1,33 +1,32 @@
 -- db/tests/ann_corpus.sql — synthetic corpus for the filtered-ANN recall test.
 --
--- Two tenants: C owns 200 chunks (the one that queries), D owns 1800. So the
--- tenant predicate that production carries on every vector search matches ~10%
--- of the shared HNSW index — the situation pgvector's docs describe ("with the
--- default hnsw.ef_search of 40, only 4 rows will match on average") and its
--- Multitenancy note warns about when tenants share one approximate index.
--- Five of tenant C's 20 documents are `restricted` and readable only through
--- `document_acl`, so the ACL branch of the production predicate is exercised
--- too rather than short-circuited.
+-- Two tenants share one HNSW index, which is what §6.1 gives us and what
+-- pgvector's "Multitenancy" note warns about. Tenant C (the one that queries)
+-- owns 200 chunks in 20 clusters; tenant D owns 1800.
 --
--- VECTOR SHAPE — clustered, not uniform random, and this is deliberate:
---   * tenant C is 20 clusters x 10 chunks. Cluster m lives on axis m; its chunk
---     p is `e_m + 0.8^p * e_(21 + 10m + p)`. Against the query `e_m` the ten
---     distances are 1 - 1/sqrt(1 + 0.8^2p): 0.293 down to 0.009, distinct and
---     far above halfvec's ~1e-4 precision, so the exact top-10 is unambiguous.
---     Every other tenant-C cluster is orthogonal to the query (distance 1).
---   * tenant D lives on axes 201..700, i.e. orthogonal to every query, so its
---     1800 rows are pure distractors: they dominate the index without ever
---     belonging in a result. That is the point of the test.
--- Uniform random vectors would NOT work: in 768 dimensions every random pair is
--- near-orthogonal, so all cosine distances land within ~0.04 of 1.0 and halfvec
--- (float16) quantizes them into massive ties. The first CI run of this test
--- measured recall 0.1 for both settings purely from tie-breaking order.
+-- VECTOR SHAPE — clustered and adversarial, and both words are deliberate:
+--   * tenant C: cluster m lives on axis m, and chunk p of that cluster is
+--     `e_m + 0.8^p * e_(21 + 10m + p)`. Against the query `e_m` the ten
+--     distances are `1 - 1/sqrt(1 + 0.8^2p)` = 0.293 … 0.009 — distinct, and
+--     orders of magnitude above halfvec's ~1e-4 precision, so the exact top-10
+--     is unambiguous. Every OTHER tenant-C cluster is orthogonal (distance 1.0).
+--   * tenant D: 90 chunks per cluster, `e_m + x * e_(401 + i%300)` with x from
+--     0.020 to 0.091, i.e. distances 0.0002 … 0.0041. All 1800 of them are
+--     therefore STRICTLY NEARER to the query than any tenant-C row (0.009),
+--     while being invisible to the filter. That is the honest multitenant case:
+--     another tenant's similar documents crowd yours out of the index scan, so
+--     with ef_search=40 the scan hands the executor 40 rows the tenant filter
+--     rejects and `LIMIT 10` comes back EMPTY unless iterative scans continue.
 --
--- Run as the database OWNER: the owner/superuser bypasses RLS, which is exactly
--- why seeding happens here and measurement happens in filtered_ann_recall.sql
--- as `app_user` (NOBYPASSRLS) — the role the application really uses.
+-- Uniform random vectors would not work at all: in 768 dims every random pair
+-- is near-orthogonal, so all cosine distances land within ~0.04 of 1.0 and
+-- float16 quantizes them into massive ties. The first CI run measured recall
+-- 0.100 for both settings purely from tie-breaking order.
 --
--- The corpus is dropped again by scripts/db-test.sh, pass or fail.
+-- Run as the database OWNER (it bypasses RLS), which is exactly why measurement
+-- happens in filtered_ann_recall.sql as `app_user` (NOBYPASSRLS) — the role the
+-- application really uses. scripts/db-test.sh drops the corpus afterwards,
+-- whether the measurement passed or failed.
 \set ON_ERROR_STOP on
 
 DO $seed$
@@ -37,9 +36,10 @@ DECLARE
   user_c     constant uuid := '33333333-0000-4000-8000-0000000000c1';
   user_d     constant uuid := '44444444-0000-4000-8000-0000000000d1';
   docs_c     constant int  := 20;   -- 20 clusters x 10 chunks = 200 for tenant C
-  docs_d     constant int  := 180;  -- 180 x 10 = 1800 distractors for tenant D
+  docs_d     constant int  := 180;  -- 180 x 10 = 1800 crowding rows for tenant D
   restricted constant int  := 5;    -- of tenant C's docs, readable via document_acl
   per_doc    constant int  := 10;
+  clusters   constant int  := 20;
   dims       constant int  := 768;  -- §6.1 halfvec(768)
   t          record;
   built      bigint;
@@ -86,37 +86,41 @@ BEGIN
              8, 'ann-c-' || g || '-' || s.n, true, '{}',
              ('[' || (SELECT string_agg(
                         CASE ord
-                          WHEN g THEN '1'
-                          WHEN 21 + ((g * 10 + s.n) % 700)
-                            THEN to_char(power(0.8::numeric, s.n), 'FM0.000000')
+                          WHEN cv.axis THEN '1'
+                          WHEN cv.axis2 THEN to_char(cv.off, 'FM0.000000')
                           ELSE '0'
                         END, ',' ORDER BY ord)
                       FROM generate_series(1, dims) ord) || ']')::halfvec(768)
         FROM generate_series(1, t.docs) g
-       CROSS JOIN generate_series(0, per_doc - 1) s(n);
+       CROSS JOIN generate_series(0, per_doc - 1) s(n)
+       CROSS JOIN LATERAL (SELECT g AS axis,
+                                  21 + ((g * per_doc + s.n) % 700) AS axis2,
+                                  power(0.8::numeric, s.n) AS off) cv;
     ELSE
-      -- Axes 201..700 only: orthogonal to every cluster axis, so these 1800 rows
-      -- can never be a correct answer but still occupy 90% of the index.
+      -- 90 rows per cluster, every one nearer to the query than any tenant-C
+      -- row, and none of them readable by tenant C.
       INSERT INTO chunks (tenant_id, document_id, version_id, ordinal, page_start,
                           page_end, section_path, text, token_count, content_hash,
                           is_active, flags, embedding)
       SELECT t.tid,
              md5('ann-d-doc-' || g)::uuid,
              md5('ann-d-ver-' || g)::uuid,
-             s.n, s.n + 1, s.n + 1, 'H2 §distractor ' || g,
-             'tenant D distractor ' || g || ' chunk ' || s.n,
+             s.n, s.n + 1, s.n + 1, 'H2 §crowd ' || g,
+             'tenant D crowding chunk ' || g || ' ' || s.n,
              8, 'ann-d-' || g || '-' || s.n, true, '{}',
              ('[' || (SELECT string_agg(
                         CASE ord
-                          WHEN 201 + ((((g - 1) * 10) + s.n) % 500) THEN '1'
-                          WHEN 201 + ((((((g - 1) * 10) + s.n) * 7) + 3) % 500)
-                            THEN to_char(0.25 + (0.5 * ((((g - 1) * 10) + s.n) % 13)::numeric / 12),
-                                         'FM0.000000')
+                          WHEN dv.axis THEN '1'
+                          WHEN dv.axis2 THEN to_char(dv.off, 'FM0.0000000')
                           ELSE '0'
                         END, ',' ORDER BY ord)
                       FROM generate_series(1, dims) ord) || ']')::halfvec(768)
         FROM generate_series(1, t.docs) g
-       CROSS JOIN generate_series(0, per_doc - 1) s(n);
+       CROSS JOIN generate_series(0, per_doc - 1) s(n)
+       CROSS JOIN LATERAL (SELECT ((g - 1) * per_doc) + s.n AS i) idx
+       CROSS JOIN LATERAL (SELECT 1 + (idx.i % clusters) AS axis,
+                                  401 + (idx.i % 300) AS axis2,
+                                  0.02 + (0.0008 * (idx.i / clusters))::numeric AS off) dv;
     END IF;
   END LOOP;
 
@@ -124,8 +128,18 @@ BEGIN
   IF built <> (docs_c + docs_d) * per_doc THEN
     RAISE EXCEPTION 'ANN CORPUS: built % chunks, expected %', built, (docs_c + docs_d) * per_doc;
   END IF;
-  RAISE NOTICE 'ann corpus: % chunks (% for tenant C in % clusters, % distractors for tenant D)',
-    built, docs_c * per_doc, docs_c, docs_d * per_doc;
+  RAISE NOTICE 'ann corpus: % chunks (% for tenant C in % clusters, % crowding rows for tenant D)',
+    built, docs_c * per_doc, clusters, docs_d * per_doc;
 END $seed$;
+
+-- Real planner statistics. Without them every predicate estimates rows=1 and the
+-- planner prefers an exact sort over the vector index for reasons that have
+-- nothing to do with what this test measures (that was the second CI failure).
+ANALYZE tenants;
+ANALYZE users;
+ANALYZE documents;
+ANALYZE document_versions;
+ANALYZE document_acl;
+ANALYZE chunks;
 
 SELECT 'ann corpus: built' AS result;
