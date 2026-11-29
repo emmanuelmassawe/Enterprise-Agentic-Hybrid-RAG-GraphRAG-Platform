@@ -15,3 +15,5 @@ free number. Format: MADR-lite (Context / Decision / Consequences).
 | [0007](0007-cloudflare-queues-workflows.md) | Cloudflare Queues + Workflows for orchestration | Accepted (Locked, §2) |
 | [0008](0008-queues-delivery-spike.md) | Queues delivery-mode spike (pull consumer semantics) | Proposed — spike in Phase 1 |
 | [0009](0009-vercel-direct-to-gateway.md) | Vercel static console calls gateway directly | Accepted (Locked, §2) |
+| [0010](0010-neon-kysely-websocket-pool-dialect.md) | Neon from Workers: hand-written Kysely dialect over the WebSocket pool | Accepted |
+| [0011](0011-gemini-model-ids-and-price-verification.md) | Gemini model ids in config; prices only after page verification | Accepted |

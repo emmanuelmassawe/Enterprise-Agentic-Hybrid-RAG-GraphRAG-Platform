@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Apply migrations + run the tenant-isolation acceptance tests (§12.3, §21 P0/P1).
+#
+# Two modes:
+#   1. DATABASE_URL set  -> run against it with a local psql client.
+#   2. no DATABASE_URL   -> start a throwaway pgvector container via Docker and
+#                           exec psql inside it (no local client needed).
+#
+# Usage:
+#   scripts/db-test.sh            # container mode (CI)
+#   DATABASE_URL=postgres://… scripts/db-test.sh
+set -euo pipefail
+
+OWNER_DB="${DATABASE_URL:-}"
+CONTAINER="${PG_TEST_CONTAINER:-platform-pg-test}"
+IMAGE="${PG_TEST_IMAGE:-pgvector/pgvector:pg17}"
+APP_PASSWORD="${APP_DB_PASSWORD:-change-me-in-ci-only}"
+MIGRATIONS_DIR="db/migrations"
+TESTS_DIR="db/tests"
+
+log() { printf '== db-test: %s\n' "$*"; }
+
+# run_psql <db-url-or-empty> <role> <file>  — role is 'owner' or 'app'
+if [[ -n "$OWNER_DB" ]]; then
+  command -v psql >/dev/null || { echo "psql client required when DATABASE_URL is set" >&2; exit 1; }
+  owner_url="$OWNER_DB"
+  app_url="$(python3 - "$OWNER_DB" "$APP_PASSWORD" <<'PY'
+import sys, urllib.parse
+url = urllib.parse.urlparse(sys.argv[1])
+app = url._replace(netloc=f"app_user:{sys.argv[2]}@{url.hostname}" + (f":{url.port}" if url.port else ""))
+print(urllib.parse.urlunparse(app))
+PY
+)"
+  run_owner() { psql "$owner_url" -v ON_ERROR_STOP=1 -q "$@"; }
+  run_app()   { psql "$app_url"   -v ON_ERROR_STOP=1 -q "$@"; }
+  cleanup()   { :; }
+else
+  command -v docker >/dev/null || { echo "docker required when DATABASE_URL is unset" >&2; exit 1; }
+  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  log "starting $IMAGE as $CONTAINER"
+  docker run -d --name "$CONTAINER" \
+    -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app \
+    "$IMAGE" >/dev/null
+  cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
+  trap cleanup EXIT
+  for _ in $(seq 1 60); do
+    if docker exec "$CONTAINER" pg_isready -U postgres -d app >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  docker exec "$CONTAINER" pg_isready -U postgres -d app >/dev/null
+  run_owner() { docker exec -i "$CONTAINER" psql -U postgres -d app -v ON_ERROR_STOP=1 -q "$@"; }
+  run_app()   { docker exec -i -e PGPASSWORD="$APP_PASSWORD" "$CONTAINER" \
+                  psql -U app_user -h 127.0.0.1 -d app -v ON_ERROR_STOP=1 -q "$@"; }
+fi
+
+log "applying migrations from $MIGRATIONS_DIR"
+for f in "$MIGRATIONS_DIR"/*.sql; do
+  [[ -e "$f" ]] || continue
+  run_owner -f - < "$f"
+done
+
+log "aligning app_user password for this run"
+run_owner -c "ALTER ROLE app_user LOGIN PASSWORD '$APP_PASSWORD'"
+
+log "seeding two adversarial tenants"
+run_owner -f - < "$TESTS_DIR/seed_two_tenants.sql"
+
+log "running RLS leakage tests as app_user"
+run_app -f - < "$TESTS_DIR/rls_leakage.sql"
+
+log "ALL DB TESTS PASSED"

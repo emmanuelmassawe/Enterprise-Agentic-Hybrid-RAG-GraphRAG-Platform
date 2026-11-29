@@ -8,6 +8,10 @@ fusionTopN: 40
 rerankTopK: 8
 maxContextTokens: 6000
 earlyAbstainScore: 0.15
+# Gemini task type for the query side (agent.md §8.2 / §6.1). The document side
+# lives in ingestion.yaml; both must resolve to the SAME embedding_space row,
+# otherwise vectors are not comparable (§6.1 invariant).
+queryEmbeddingTask: RETRIEVAL_QUERY
 routeWeights:
   lookup:
     vector: 1.0
@@ -21,3 +25,21 @@ routeWeights:
     vector: 1.0
     bm25: 0.5
     graph: 0.5
+
+# Per-step budgets (§8.1: every step has a timeout and a fallback; §15.2
+# p95 search < 800 ms). A channel that misses its budget is dropped and
+# recorded in `degraded[]` — never silently (§15.3).
+timeouts:
+  embedMs: 1200
+  vectorMs: 500
+  bm25Ms: 500
+  graphMs: 400
+  hydrateMs: 300
+  totalMs: 800
+
+# Cache TTLs (§8.5). Values are ids/scores only — never text (§4.4 rule 5).
+cache:
+  queryEmbeddingTtlS: 86400
+  retrievalIdsTtlS: 300
+  # Snippet length returned by /v1/search (full text is only for the agent).
+  snippetChars: 400

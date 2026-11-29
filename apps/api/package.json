@@ -9,18 +9,29 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test:integration": "vitest run --dir src/integration",
+    "policies:sync": "tsx scripts/sync-policies.ts",
+    "policies:check": "tsx scripts/sync-policies.ts --check"
   },
   "dependencies": {
     "@platform/auth": "workspace:*",
     "@platform/contracts": "workspace:*",
     "@platform/observability": "workspace:*",
-    "hono": "^4.6.14"
+    "hono": "^4.6.14",
+    "@platform/config": "workspace:*",
+    "@platform/core": "workspace:*",
+    "@neondatabase/serverless": "^1.2.2",
+    "aws4fetch": "^1.0.20",
+    "kysely": "^0.29.9",
+    "kysely-neon": "^3.0.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241205.0",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8",
-    "wrangler": "^3.99.0"
+    "wrangler": "^3.99.0",
+    "tsx": "^4.19.2",
+    "yaml": "^2.6.1"
   }
 }
