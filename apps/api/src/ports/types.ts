@@ -55,6 +55,10 @@ export interface DocumentVersionRow {
   status: DocumentStatus;
   isCurrent: boolean;
   embeddingSpaceId: string | null;
+  /** §7.2 / ADR-0017: searchable, but the graph projection is not written. */
+  graphPending: boolean;
+  /** Typed code of the last failed projection build; null once built. */
+  graphErrorCode: string | null;
 }
 
 export interface IngestionJobRow {

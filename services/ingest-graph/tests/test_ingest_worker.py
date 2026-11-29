@@ -24,9 +24,10 @@ from fakes import (
 )
 
 from ingest_graph.config import Settings
+from ingest_graph.domain.chunking import ChunkDraft
 from ingest_graph.domain.errors import IngestError, IngestErrorCode
 from ingest_graph.domain.policies import IngestionPolicy
-from ingest_graph.domain.ports import IngestJobRef
+from ingest_graph.domain.ports import IngestJobRef, StoredChunk
 from ingest_graph.entrypoints.ingest_worker import (
     INGEST_WORKFLOW_NAME,
     Worker,
@@ -36,9 +37,49 @@ from ingest_graph.entrypoints.ingest_worker import (
     build_worker_for,
     serve,
 )
+from ingest_graph.pipeline.graph_stages import stage_extract, stage_resolve
 from ingest_graph.queue import FakeQueueClient, PullResult, QueueMessage
 
 PAGE = "# Report\n\nQuarterly revenue grew by twelve percent across every region."
+
+
+async def seed_artifact(harness: Harness) -> str:
+    """Run stages 7-8 only, leaving `extraction.jsonl` in R2 for a rebuild to replay.
+
+    Written by the real pipeline rather than hand-authored, so these tests exercise
+    the artifact the code actually produces (§17 rule 4).
+    """
+    deps = harness.graph()
+    chunks = [
+        StoredChunk(
+            draft=ChunkDraft(
+                ordinal=0,
+                text="ACME Corp issues refunds within thirty days.",
+                section_path="Refunds",
+                page_start=1,
+                page_end=1,
+                token_count=8,
+                content_hash="hash-0",
+            ),
+            flags=(),
+            embedding=[0.1, 0.2],
+            reused=False,
+        )
+    ]
+    harness.repo.inserted.extend(chunks)
+    run = await stage_extract(
+        deps,
+        ref(),
+        chunks=chunks,
+        chunk_ids=await harness.repo.version_chunk_ids(ref()),
+        version=1,
+        extracted_at="2026-11-29T00:00:00Z",
+    )
+    await stage_resolve(deps, ref(), run, version=1)
+    harness.graph_store.calls.clear()
+    harness.repo.graph_states.clear()
+    harness.generator.calls.clear()
+    return run.artifact_key
 
 
 def message(body: dict[str, object], *, index: int = 0) -> QueueMessage:
@@ -59,12 +100,13 @@ def job_body(**overrides: object) -> dict[str, object]:
     return base
 
 
-def worker_for(harness: Harness, *, repo: object | None = None) -> Worker:
+def worker_for(harness: Harness, *, repo: object | None = None, graph: bool = False) -> Worker:
     return build_worker_for(
         pipeline=harness.pipeline(),
         events=harness.events,
         prices=price_book(),
         repo=repo if repo is not None else harness.repo,
+        graph=harness.graph() if graph else None,
     )
 
 
@@ -114,15 +156,75 @@ async def test_handle_accepts_snake_case_bodies(make_harness: Callable[..., Harn
     assert harness.repo.claims[0]["attempt"] == 2
 
 
-async def test_a_phase_two_kind_is_skipped_without_touching_neon(
+async def test_a_graph_kind_is_dropped_when_the_graph_is_disabled(
     make_harness: Callable[..., Harness],
 ) -> None:
+    """No Neo4j means no rebuild. The message is acked rather than redelivered
+    forever, and nothing touches Neon or the Workflow (§7.4)."""
     harness = make_harness(pages=[PAGE])
     worker = worker_for(harness)
     outcome = await worker.handle(message({"kind": "graph_rebuild", "versionId": "v"}))
     assert outcome is None
     assert harness.repo.claims == []
     assert harness.events.sent == []
+    assert harness.graph_store.calls == []
+
+
+async def test_graph_rebuild_walks_the_tenants_current_versions(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """`make rebuild-graph TENANT=...` arrives as this message (§4.4 rule 1)."""
+    harness = make_harness(pages=[PAGE])
+    await seed_artifact(harness)
+    worker = worker_for(harness, graph=True)
+
+    outcome = await worker.handle(message({"kind": "graph_rebuild", "tenantId": ref().tenant_id}))
+
+    assert outcome is None  # maintenance, not an ingestion: no Workflow to signal
+    assert harness.repo.claims == []  # and no job row to lease
+    assert harness.graph_store.calls, "expected the projection to be rebuilt"
+    assert harness.repo.graph_states == [(False, None)]
+    assert harness.generator.calls == []  # zero model calls
+
+
+async def test_graph_rebuild_without_a_tenant_is_dropped(
+    make_harness: Callable[..., Harness],
+) -> None:
+    harness = make_harness(pages=[PAGE])
+    worker = worker_for(harness, graph=True)
+    assert await worker.handle(message({"kind": "graph_rebuild"})) is None
+    assert harness.graph_store.calls == []
+
+
+async def test_graph_retry_replays_the_artifact_when_there_is_one(
+    make_harness: Callable[..., Harness],
+) -> None:
+    harness = make_harness(pages=[PAGE])
+    await seed_artifact(harness)
+    worker = worker_for(harness, graph=True)
+
+    await worker.handle(message(job_body(kind="graph_retry")))
+
+    assert harness.graph_store.calls
+    assert harness.generator.calls == []
+    assert harness.repo.graph_states == [(False, None)]
+
+
+async def test_graph_retry_falls_back_to_a_full_ingest_when_no_artifact_exists(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """A version that failed BEFORE stage 7 has nothing to replay, so the only way
+    to get it a graph is to ingest it — which is safe because every stage is
+    idempotent and embeddings are reused by content hash (§7.1)."""
+    harness = make_harness(pages=[PAGE])
+    worker = worker_for(harness, graph=True)
+
+    outcome = await worker.handle(message(job_body(kind="graph_retry")))
+
+    assert outcome is not None and outcome.status == "done"
+    assert harness.generator.calls, "the fallback must re-extract"
+    assert "extract" in harness.repo.stages
+    assert harness.events.sent, "the Workflow is still signalled exactly once"
 
 
 async def test_a_message_without_ids_is_dropped_as_poison(

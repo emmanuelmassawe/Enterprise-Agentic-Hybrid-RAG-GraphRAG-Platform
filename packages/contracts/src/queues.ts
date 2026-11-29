@@ -36,6 +36,13 @@ export const IngestDoneEventSchema = z.object({
   stage: z.enum(INGEST_STAGES),
   attempts: z.number().int().nonnegative().default(0),
   errorCode: z.enum(INGEST_ERROR_CODES).optional(),
+  /**
+   * True when the document is searchable but its Neo4j projection is missing
+   * (agent.md §7.2 `graph_pending`, ADR-0017). Reported ALONGSIDE `status: "done"`
+   * on purpose: the ingestion succeeded, and calling it failed would say the
+   * document is not searchable — the one thing that is not true (§7.4).
+   */
+  graphPending: z.boolean().optional(),
   /** Aggregate numbers only (chunk count, flagged count, tokens, cost). */
   stats: z
     .object({
@@ -47,6 +54,15 @@ export const IngestDoneEventSchema = z.object({
       tokens: z.number().int().nonnegative().optional(),
       costMicroUsd: z.number().int().nonnegative().optional(),
       durationMs: z.number().int().nonnegative().optional(),
+      // Stages 7-9 (§7.2). A job that never reached stage 7 reports zeros rather
+      // than omitting the keys, so `stats.entities === 0` cannot be confused with
+      // "the stage did not run" — the `stage` field answers that.
+      entities: z.number().int().nonnegative().optional(),
+      relations: z.number().int().nonnegative().optional(),
+      entityMerges: z.number().int().nonnegative().optional(),
+      adjudications: z.number().int().nonnegative().optional(),
+      llmCalls: z.number().int().nonnegative().optional(),
+      droppedOffOntology: z.number().int().nonnegative().optional(),
     })
     .default({}),
 });
@@ -69,6 +85,9 @@ export const IngestionWorkflowResultSchema = z.object({
   stage: z.enum(INGEST_STAGES),
   attempts: z.number().int().nonnegative(),
   errorCode: z.enum(INGEST_ERROR_CODES).optional(),
+  /** Carried through from `ingest-done` so the gap is visible to whoever asked
+   *  for the ingestion (ADR-0017). Absent when the graph was built. */
+  graphPending: z.boolean().optional(),
 });
 export type IngestionWorkflowResult = z.infer<typeof IngestionWorkflowResultSchema>;
 

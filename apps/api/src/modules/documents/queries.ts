@@ -71,6 +71,12 @@ export async function getDocument(
       startedAt: job?.startedAt?.toISOString(),
       finishedAt: job?.finishedAt?.toISOString(),
       stats: job?.stats ?? {},
+      // From the VERSION row, not the job row: the flag lives on the version
+      // (§7.2, migration 0003) and survives the job, which is what makes
+      // "why is this document missing from the graph?" answerable long after
+      // ingestion finished (ADR-0017).
+      graphPending: version?.graphPending || undefined,
+      graphErrorCode: (version?.graphErrorCode as never) ?? undefined,
     },
   };
 }

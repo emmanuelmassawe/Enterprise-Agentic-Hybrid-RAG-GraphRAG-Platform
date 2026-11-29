@@ -25,11 +25,15 @@ class PullResult:
 
 
 class QueueClient(Protocol):
-    """Port: pull/ack against a Cloudflare Queue (or a local fake)."""
+    """Port: pull/ack/publish against a Cloudflare Queue (or a local fake)."""
 
     async def pull(self, batch_size: int) -> PullResult: ...
 
     async def ack(self, receipts: list[str]) -> None: ...
+
+    async def publish(self, bodies: list[dict[str, object]]) -> int:
+        """Enqueue messages. Ids only — never document text (§4.6)."""
+        ...
 
 
 class FakeQueueClient:
@@ -38,9 +42,16 @@ class FakeQueueClient:
     def __init__(self, messages: list[QueueMessage] | None = None) -> None:
         self._messages: list[QueueMessage] = list(messages or [])
         self.acked: list[str] = []
+        self.published: list[dict[str, object]] = []
 
     def enqueue(self, body: dict[str, object]) -> None:
         self._messages.append(QueueMessage(id=f"msg_{len(self._messages)}", body=body))
+
+    async def publish(self, bodies: list[dict[str, object]]) -> int:
+        for body in bodies:
+            self.published.append(body)
+            self.enqueue(body)
+        return len(bodies)
 
     async def pull(self, batch_size: int) -> PullResult:
         batch = self._messages[:batch_size]
@@ -103,3 +114,22 @@ class HttpQueueClient:
                 headers={"Authorization": f"Bearer {self._token}"},
             )
             res.raise_for_status()
+
+    async def publish(self, bodies: list[dict[str, object]]) -> int:
+        """Bulk-publish over the Cloudflare Queues REST API (§3.3, §4.6).
+
+        `POST …/messages/bulk` with `{"messages": [{"body": …}]}`. The token needs
+        `queues_write` in addition to the `queues_read` the pull consumer uses.
+        """
+        if not bodies:
+            return 0
+        import httpx
+
+        async with httpx.AsyncClient(timeout=30) as client:
+            res = await client.post(
+                f"{self._base}/bulk",
+                json={"messages": [{"body": body} for body in bodies]},
+                headers={"Authorization": f"Bearer {self._token}"},
+            )
+            res.raise_for_status()
+        return len(bodies)

@@ -84,6 +84,10 @@ async def test_stats_are_aggregate_numbers_only(make_harness: Callable[..., Harn
     assert outcome.stats["durationMs"] > 0
     # 0.15 micro-USD per token, rounded once (§14.3).
     assert outcome.stats["costMicroUsd"] == round(outcome.stats["tokens"] * 0.15)
+    # Graph-stage counters are present and ZERO for a job that never reached
+    # stage 7: an admin reading `stats["entities"] == 0` should not have to wonder
+    # whether that means "no entities" or "the stage did not run" — the stage field
+    # answers that, and a missing key would answer nothing (§15.5).
     assert set(outcome.stats) == {
         "pages",
         "chunks",
@@ -93,6 +97,12 @@ async def test_stats_are_aggregate_numbers_only(make_harness: Callable[..., Harn
         "tokens",
         "costMicroUsd",
         "durationMs",
+        "entities",
+        "relations",
+        "entityMerges",
+        "adjudications",
+        "llmCalls",
+        "droppedOffOntology",
     }
 
 

@@ -22,3 +22,4 @@ free number. Format: MADR-lite (Context / Decision / Consequences).
 | [0014](0014-retrieval-filters-in-the-cache-key.md) | Retrieval filters are part of the retrieval-ids cache key | Accepted |
 | [0015](0015-eval-metrics-in-core-runner-deferred.md) | Eval metrics are pure core; the retrieval runner waits for a live corpus | Accepted |
 | [0016](0016-filtered-ann-iterative-scan-and-memory-budget.md) | Filtered ANN runs under `iterative_scan = relaxed_order` plus a scan-memory budget | Accepted |
+| [0017](0017-graph-projection-after-searchable.md) | The graph is written after `searchable`, replayed from `extraction.jsonl`, and never blocks search | Accepted |

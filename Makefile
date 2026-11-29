@@ -39,6 +39,12 @@ ci: ## Run the full local CI gate (mirrors .github/workflows/ci.yml)
 # ── Python service ───────────────────────────────────────────────────────────
 PY := services/ingest-graph
 
+# How to run a Python entrypoint: prefer uv, then a local venv, then the ambient
+# interpreter — the same order `py-install` produces, so `make rebuild-graph` works
+# in whichever of the three environments the developer actually has. The venv path
+# is emitted RELATIVE to $(PY) because every recipe that uses it cds there first.
+PY_RUN := $(shell command -v uv >/dev/null 2>&1 && echo "uv run python" || { test -x $(PY)/.venv/bin/python && echo ".venv/bin/python" || echo python; })
+
 .PHONY: py-install
 py-install: ## Install Python deps (uv; falls back to pip)
 	cd $(PY) && (uv sync --frozen 2>/dev/null || pip install -e ".[dev]")
@@ -101,5 +107,5 @@ db-migrate: ## Apply Neon migrations (dbmate)
 
 .PHONY: rebuild-graph
 rebuild-graph: ## Rebuild Neo4j projection from R2 extraction.jsonl (no LLM calls)
-	@echo "Phase 2 target — see agent.md §4.4 rule 1. Enqueues a graph_rebuild job."
-	@echo "Usage: make rebuild-graph TENANT=<uuid>"
+	@test -n "$(TENANT)" || { echo "usage: make rebuild-graph TENANT=<uuid> [DOCUMENT=<uuid>] [-- DRY_RUN=1]"; exit 2; }
+	cd $(PY) && $(PY_RUN) -m ingest_graph.entrypoints.rebuild_graph --tenant $(TENANT) $(if $(DOCUMENT),--document $(DOCUMENT),) $(if $(DRY_RUN),--dry-run,)
