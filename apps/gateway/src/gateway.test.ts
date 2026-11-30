@@ -99,11 +99,10 @@ describe("gateway", () => {
     expect(fwd.headers.get("authorization")).toBeNull();
     const marker = fwd.headers.get("x-gateway-marker")!;
     expect(
-      await verifyGatewayMarker(
-        "test-signing-secret-0123456789",
-        marker,
-        { requestId: "req_test_1", tenantId: "tenant-1" },
-      ),
+      await verifyGatewayMarker("test-signing-secret-0123456789", marker, {
+        requestId: "req_test_1",
+        tenantId: "tenant-1",
+      }),
     ).toBe(true);
   });
 
@@ -138,20 +137,28 @@ describe("gateway", () => {
       "http://localhost:5173",
     );
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    const exposed = res.headers
+      .get("access-control-expose-headers")!
+      .toLowerCase();
+    expect(exposed).toContain("x-run-id");
+    expect(exposed).toContain("idempotency-replayed");
   });
 
   it("enforces the kill switch", async () => {
-    const { app } = setup({}, {
-      async isGloballyDisabled() {
-        return true;
+    const { app } = setup(
+      {},
+      {
+        async isGloballyDisabled() {
+          return true;
+        },
+        async isTenantDisabled() {
+          return false;
+        },
+        async isFeatureDisabled() {
+          return false;
+        },
       },
-      async isTenantDisabled() {
-        return false;
-      },
-      async isFeatureDisabled() {
-        return false;
-      },
-    });
+    );
     const res = await app.request("http://localhost/v1/search", {
       headers: { authorization: `Bearer ${token}` },
     });
@@ -165,7 +172,11 @@ describe("gateway", () => {
         ENVIRONMENT: "dev",
         CORS_ALLOWED_ORIGINS: "http://localhost:5173",
         GATEWAY_SIGNING_SECRET: "s",
-        API: { async fetch() { return new Response("ok"); } },
+        API: {
+          async fetch() {
+            return new Response("ok");
+          },
+        },
       },
       auth: new DevAuthProvider(),
       plans,

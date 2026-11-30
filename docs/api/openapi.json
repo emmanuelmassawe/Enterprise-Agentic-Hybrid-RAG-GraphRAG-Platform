@@ -115,6 +115,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -189,6 +193,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -225,6 +233,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -424,6 +436,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -460,6 +476,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -496,6 +516,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -532,6 +556,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -568,6 +596,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -779,6 +811,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -999,6 +1035,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -1035,6 +1075,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -1071,6 +1115,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -1107,6 +1155,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -1348,6 +1400,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -1456,6 +1512,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -1492,6 +1552,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -1801,6 +1865,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -1837,6 +1905,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -1873,6 +1945,1304 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations": {
+      "post": {
+        "operationId": "createConversation",
+        "summary": "Create an actor-owned conversation",
+        "description": "Requires documents:read. Identity is derived from verified authentication, never the request body. A repeated key with a changed title is a conflict.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Client-generated key; a replay returns the original result (§11).",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "additionalProperties": false,
+                "$schema": "http://json-schema.org/draft-07/schema#"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created or replayed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "createdAt"
+                  ],
+                  "additionalProperties": false,
+                  "$schema": "http://json-schema.org/draft-07/schema#"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or user not provisioned",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Key reused with changed payload",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations/{conversationId}/messages": {
+      "post": {
+        "operationId": "createConversationMessage",
+        "summary": "Persist a user turn and execute a buffered read-only agent run",
+        "description": "Requires documents:read and conversation ownership (admins cannot bypass ownership). SSE emits status, citations, optional degraded, then done or error. No provisional token events are emitted. Each data field is JSON for the named event; see x-event-schema for the discriminated envelope. Answer content is released only after verification, metering and atomic final persistence. Replays reauthorize current evidence ACLs, content hashes and versions. Last-Event-ID resume is not supported: retry the POST with the original Idempotency-Key and body. Running/failed/expired keyed runs return 409, never restart; a new attempt needs a new key. Without a key, each request is a new run. Previous turns are persisted but are not yet model context.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Client-generated key; a replay returns the original result (§11).",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "content"
+                ],
+                "additionalProperties": false,
+                "$schema": "http://json-schema.org/draft-07/schema#"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Buffered SSE; errors after headers are error events, not HTTP status changes. Responses are no-store.",
+            "headers": {
+              "X-Run-Id": {
+                "description": "Run identifier for metadata polling",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Idempotency-Replayed": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-event-schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "event": {
+                          "type": "string",
+                          "const": "status"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "route",
+                                "retrieve",
+                                "grade",
+                                "rewrite",
+                                "synthesize",
+                                "verify",
+                                "revise",
+                                "tool_call",
+                                "approval_wait",
+                                "done",
+                                "abstain"
+                              ]
+                            },
+                            "runId": {
+                              "type": "string",
+                              "format": "uuid"
+                            }
+                          },
+                          "required": [
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "event": {
+                          "type": "string",
+                          "const": "token"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "text"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "event": {
+                          "type": "string",
+                          "const": "citations"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "citations": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "chunkId": {
+                                    "$ref": "#/anyOf/0/properties/data/properties/runId"
+                                  },
+                                  "documentId": {
+                                    "$ref": "#/anyOf/0/properties/data/properties/runId"
+                                  },
+                                  "page": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "chunkId",
+                                  "documentId",
+                                  "page"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "citations"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "event": {
+                          "type": "string",
+                          "const": "degraded"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "steps": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "graph",
+                                  "rerank",
+                                  "grade_verify",
+                                  "reduced_context",
+                                  "retrieval_only"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "steps"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "event": {
+                          "type": "string",
+                          "const": "done"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "answer": {
+                              "type": "string"
+                            },
+                            "citations": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/anyOf/2/properties/data/properties/citations/items"
+                              },
+                              "maxItems": 100
+                            },
+                            "route": {
+                              "type": "string",
+                              "enum": [
+                                "chitchat",
+                                "lookup",
+                                "relational",
+                                "global"
+                              ]
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "abstained": {
+                              "type": "boolean"
+                            },
+                            "degraded": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "graph",
+                                  "rerank",
+                                  "grade_verify",
+                                  "reduced_context",
+                                  "retrieval_only"
+                                ]
+                              }
+                            },
+                            "followups": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1000
+                              },
+                              "maxItems": 5
+                            }
+                          },
+                          "required": [
+                            "answer",
+                            "citations",
+                            "route",
+                            "confidence",
+                            "abstained",
+                            "degraded"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "event": {
+                          "type": "string",
+                          "const": "error"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "requestId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "requestId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "$schema": "http://json-schema.org/draft-07/schema#"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, key or identifier",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or replay evidence no longer authorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not owned by caller or absent",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed payload or run is running/failed/expired; run_id identifies the conflicting run",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Conversation depth or per-user concurrency exceeded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Admission/storage unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{runId}": {
+      "get": {
+        "operationId": "getAgentRun",
+        "summary": "Get actor-owned run metadata only",
+        "description": "Requires documents:read and conversation ownership. Never returns stored answers, messages, prompts or evidence text. Expired leases become failed with run_expired. Counters on abandoned runs may be incomplete and are labelled usageEstimated. Responses are no-store.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Run metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "conversationId": {
+                      "$ref": "#/properties/id"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "done",
+                        "abstained",
+                        "failed"
+                      ]
+                    },
+                    "route": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "chitchat",
+                            "lookup",
+                            "relational",
+                            "global"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "idx": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "route",
+                              "retrieve",
+                              "grade",
+                              "synthesize",
+                              "verify",
+                              "tool"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "route",
+                              "retrieve",
+                              "grade",
+                              "rewrite",
+                              "synthesize",
+                              "verify",
+                              "revise",
+                              "tool_call",
+                              "approval_wait",
+                              "done",
+                              "abstain"
+                            ]
+                          },
+                          "latencyMs": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "idx",
+                          "kind",
+                          "state",
+                          "latencyMs"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "llmCalls": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "tokensIn": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "tokensOut": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "costMicroUsd": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "degraded": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "graph",
+                          "rerank",
+                          "grade_verify",
+                          "reduced_context",
+                          "retrieval_only"
+                        ]
+                      }
+                    },
+                    "usageEstimated": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "errorCode": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "conversationId",
+                    "status",
+                    "route",
+                    "steps",
+                    "llmCalls",
+                    "tokensIn",
+                    "tokensOut",
+                    "costMicroUsd",
+                    "degraded",
+                    "usageEstimated",
+                    "createdAt",
+                    "errorCode"
+                  ],
+                  "additionalProperties": false,
+                  "$schema": "http://json-schema.org/draft-07/schema#"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid identifier",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Run not owned by caller or absent",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }
@@ -2091,6 +3461,10 @@
                     },
                     "instance": {
                       "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
                     }
                   }
                 }

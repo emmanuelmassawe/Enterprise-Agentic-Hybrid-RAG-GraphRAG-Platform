@@ -1,5 +1,11 @@
 import { Hono } from "hono";
-import { ClerkAuthProvider, DevAuthProvider, signGatewayMarker, type AuthProvider, type Identity } from "@platform/auth";
+import {
+  ClerkAuthProvider,
+  DevAuthProvider,
+  signGatewayMarker,
+  type AuthProvider,
+  type Identity,
+} from "@platform/auth";
 import { problemResponse } from "@platform/contracts";
 import { createLogger, type Logger } from "@platform/observability";
 import type { PlansPolicy } from "@platform/config";
@@ -78,7 +84,7 @@ function corsHeaders(origin: string): Record<string, string> {
     "Access-Control-Allow-Headers":
       "Authorization, Content-Type, Idempotency-Key, X-Request-Id",
     "Access-Control-Expose-Headers":
-      "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Request-Id",
+      "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Request-Id, X-Run-Id, Idempotency-Replayed",
     "Access-Control-Max-Age": "600",
     Vary: "Origin",
   };
@@ -113,7 +119,9 @@ function stripUntrusted(headers: Headers): Headers {
 
 type GatewayVariables = { identity?: Identity };
 
-export function createGatewayApp(deps: GatewayDeps): Hono<{ Variables: GatewayVariables }> {
+export function createGatewayApp(
+  deps: GatewayDeps,
+): Hono<{ Variables: GatewayVariables }> {
   const app = new Hono<{ Variables: GatewayVariables }>();
   const allowedOrigins = parseOrigins(deps.env.CORS_ALLOWED_ORIGINS);
   const isProd = deps.env.ENVIRONMENT === "prod";
@@ -138,8 +146,15 @@ export function createGatewayApp(deps: GatewayDeps): Hono<{ Variables: GatewayVa
     // CORS preflight answered BEFORE auth/rate limits (§4.7).
     const origin = req.headers.get("origin");
     if (req.method === "OPTIONS") {
-      if (originAllowed(origin, allowedOrigins, deps.env.CORS_PREVIEW_ORIGIN_REGEX)) {
-        for (const [k, v] of Object.entries(corsHeaders(origin!))) c.header(k, v);
+      if (
+        originAllowed(
+          origin,
+          allowedOrigins,
+          deps.env.CORS_PREVIEW_ORIGIN_REGEX,
+        )
+      ) {
+        for (const [k, v] of Object.entries(corsHeaders(origin!)))
+          c.header(k, v);
         return c.body(null, 204);
       }
       // Disallowed origin: no CORS headers (spec acceptance criterion).
@@ -177,7 +192,10 @@ export function createGatewayApp(deps: GatewayDeps): Hono<{ Variables: GatewayVa
       req.headers.get("cf-connecting-ip") ??
       req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
       "unknown";
-    const rlKeys = [`ip:${ip}`, ...(identity ? [`tenant:${identity.tenantId}`] : [])];
+    const rlKeys = [
+      `ip:${ip}`,
+      ...(identity ? [`tenant:${identity.tenantId}`] : []),
+    ];
     for (const key of rlKeys) {
       const rl = await deps.rateLimiter.check(key);
       if (!rl.allowed) {
@@ -195,7 +213,10 @@ export function createGatewayApp(deps: GatewayDeps): Hono<{ Variables: GatewayVa
     if (await deps.killSwitch.isGloballyDisabled()) {
       return problemResponse("service_unavailable", "service disabled");
     }
-    if (identity && (await deps.killSwitch.isTenantDisabled(identity.tenantId))) {
+    if (
+      identity &&
+      (await deps.killSwitch.isTenantDisabled(identity.tenantId))
+    ) {
       return problemResponse("service_unavailable", "tenant disabled");
     }
 
@@ -203,7 +224,10 @@ export function createGatewayApp(deps: GatewayDeps): Hono<{ Variables: GatewayVa
     if (identity) {
       const budget = await deps.budget.check(identity.tenantId);
       if (!budget.allowed) {
-        return problemResponse("budget_exceeded", budget.reason ?? "budget exceeded");
+        return problemResponse(
+          "budget_exceeded",
+          budget.reason ?? "budget exceeded",
+        );
       }
     }
 
@@ -214,14 +238,19 @@ export function createGatewayApp(deps: GatewayDeps): Hono<{ Variables: GatewayVa
     ) {
       const ct = req.headers.get("content-type") ?? "";
       if (ct && !ct.includes("application/json")) {
-        return problemResponse("validation_failed", "expected application/json");
+        return problemResponse(
+          "validation_failed",
+          "expected application/json",
+        );
       }
     }
 
     await next();
 
     // 8. Response headers: CORS (exact-match only), security, rate limits.
-    if (originAllowed(origin, allowedOrigins, deps.env.CORS_PREVIEW_ORIGIN_REGEX)) {
+    if (
+      originAllowed(origin, allowedOrigins, deps.env.CORS_PREVIEW_ORIGIN_REGEX)
+    ) {
       for (const [k, v] of Object.entries(corsHeaders(origin!))) c.header(k, v);
     }
     for (const [k, v] of Object.entries(securityHeaders(req))) c.header(k, v);
@@ -277,7 +306,10 @@ export function createGatewayApp(deps: GatewayDeps): Hono<{ Variables: GatewayVa
     }
 
     if (identity) {
-      const plan = await deps.planResolver.resolve(identity.tenantId, identity.plan);
+      const plan = await deps.planResolver.resolve(
+        identity.tenantId,
+        identity.plan,
+      );
       headers.set("X-Tenant-Id", identity.tenantId);
       headers.set("X-User-Id", identity.userId);
       headers.set("X-Role", identity.role);
@@ -308,7 +340,9 @@ export function createProductionGateway(
     auth = new DevAuthProvider();
   } else {
     if (!env.CLERK_JWKS_URL || !env.CLERK_ISSUER) {
-      throw new Error("CLERK_JWKS_URL and CLERK_ISSUER are required outside dev");
+      throw new Error(
+        "CLERK_JWKS_URL and CLERK_ISSUER are required outside dev",
+      );
     }
     auth = new ClerkAuthProvider({
       jwksUrl: env.CLERK_JWKS_URL,

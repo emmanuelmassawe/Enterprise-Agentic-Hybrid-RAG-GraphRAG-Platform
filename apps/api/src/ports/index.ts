@@ -1,3 +1,5 @@
+import type { ConversationStoreFactory } from "./conversations.js";
+export * from "./conversations.js";
 import type {
   EmbeddingTask,
   EventsMessage,
@@ -47,7 +49,12 @@ export type {
 // ---------------------------------------------------------------------------
 export interface DocumentStore {
   createUpload(input: CreateUploadInput): Promise<CreatedUpload>;
-  get(documentId: string): Promise<{ document: DocumentRow; version: DocumentVersionRow | null } | null>;
+  get(
+    documentId: string,
+  ): Promise<{
+    document: DocumentRow;
+    version: DocumentVersionRow | null;
+  } | null>;
   list(query: {
     cursor?: string;
     limit: number;
@@ -66,7 +73,10 @@ export interface DocumentStore {
    * Soft delete + chunk deactivation + corpus_version bump + audit entry, all
    * in ONE transaction (§4.5 D, §4.6: security-critical writes bypass queues).
    */
-  softDelete(documentId: string, audit: AuditEntry): Promise<{ corpusVersion: number }>;
+  softDelete(
+    documentId: string,
+    audit: AuditEntry,
+  ): Promise<{ corpusVersion: number }>;
   corpusVersion(): Promise<number>;
 }
 
@@ -223,10 +233,7 @@ export interface RerankResult {
  * `scripts/cypher-tenant-lint.sh` enforces in CI.
  */
 export type GraphTemplate =
-  | "neighborhood"
-  | "paths"
-  | "chunks_for_entities"
-  | "expand_context";
+  "neighborhood" | "paths" | "chunks_for_entities" | "expand_context";
 
 export interface LinkedEntity {
   id: string;
@@ -330,19 +337,38 @@ export interface ChunkHydratorFactory {
 // Embeddings & LLM (§13.1) — through Cloudflare AI Gateway (§5.2)
 // ---------------------------------------------------------------------------
 export interface EmbeddingUsage {
+  estimated?: boolean;
   provider: string;
   model: string;
   tokens: number;
   cached: boolean;
 }
 
+export interface ProviderCallOptions {
+  /** Agent calls reserve each attempt separately; never retry invisibly. */
+  retry?: boolean;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
 export interface EmbeddingProvider {
   /** Matryoshka-truncated to the configured dims and L2-normalized (§6.1). */
-  embed(texts: readonly string[], task: EmbeddingTask): Promise<{ vectors: number[][]; usage: EmbeddingUsage }>;
-  readonly space: { provider: string; model: string; dims: number; taskDoc: string; taskQuery: string };
+  embed(
+    texts: readonly string[],
+    task: EmbeddingTask,
+    options?: ProviderCallOptions,
+  ): Promise<{ vectors: number[][]; usage: EmbeddingUsage }>;
+  readonly space: {
+    provider: string;
+    model: string;
+    dims: number;
+    taskDoc: string;
+    taskQuery: string;
+  };
 }
 
 export interface LlmResult {
+  usageEstimated?: boolean;
   text: string;
   provider: string;
   model: string;
@@ -352,12 +378,13 @@ export interface LlmResult {
   finishReason: string;
 }
 
-export interface LlmRequest {
+export interface LlmRequest extends ProviderCallOptions {
   model: string;
   system?: string;
   prompt: string;
   maxOutputTokens?: number;
   temperature?: number;
+  responseMimeType?: "application/json";
   /** Deterministic steps may be cached (§8.5); prompts are hashed, never logged. */
   cacheKey?: string;
   timeoutMs?: number;
@@ -379,8 +406,20 @@ export interface PresignedUpload {
 
 export interface ObjectStore {
   /** Scoped to exactly one key and short-lived (§12.3 rule 6). */
-  presignPut(params: { key: string; contentType: string; sha256Hex: string; ttlSeconds: number }): Promise<PresignedUpload>;
-  head(key: string): Promise<{ exists: boolean; sizeBytes: number; etag: string | null; contentType: string | null }>;
+  presignPut(params: {
+    key: string;
+    contentType: string;
+    sha256Hex: string;
+    ttlSeconds: number;
+  }): Promise<PresignedUpload>;
+  head(
+    key: string,
+  ): Promise<{
+    exists: boolean;
+    sizeBytes: number;
+    etag: string | null;
+    contentType: string | null;
+  }>;
   /** First bytes only — used to verify the %PDF- magic (§12.4). */
   peek(key: string, bytes: number): Promise<Uint8Array | null>;
 }
@@ -396,7 +435,9 @@ export interface EventPublisher {
 }
 
 export interface WorkflowStarter {
-  startIngestion(params: IngestionWorkflowParams): Promise<{ instanceId: string }>;
+  startIngestion(
+    params: IngestionWorkflowParams,
+  ): Promise<{ instanceId: string }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -410,7 +451,11 @@ export interface UsageStore {
     from: Date;
     to: Date;
     groupBy: "day" | "kind" | "model";
-  }): Promise<{ buckets: UsageBucket[]; totalCostMicroUsd: number; totalEvents: number }>;
+  }): Promise<{
+    buckets: UsageBucket[];
+    totalCostMicroUsd: number;
+    totalEvents: number;
+  }>;
   storageMetrics(): Promise<StorageMetrics>;
 }
 
@@ -420,7 +465,11 @@ export interface UsageStoreFactory {
 
 /** Pure price lookup over policies/prices.yaml (§14.1 rule 4). */
 export interface PriceBook {
-  microUsdPerUnit(provider: string, model: string, unit: string): number | undefined;
+  microUsdPerUnit(
+    provider: string,
+    model: string,
+    unit: string,
+  ): number | undefined;
   costMicroUsd(params: {
     kind: UsageKind;
     provider?: string;
@@ -446,6 +495,7 @@ export interface HealthStore {
  * it in tests, which is why it is a port and not the Neon class itself.
  */
 export interface Backend {
+  conversations: ConversationStoreFactory;
   documents: DocumentStoreFactory;
   jobs: IngestionJobStoreFactory;
   usage: UsageStoreFactory;
@@ -468,5 +518,9 @@ export interface Backend {
 // ---------------------------------------------------------------------------
 export interface QuotaGate {
   /** Reserves quota for one call; returns retry-after when exhausted. */
-  reserve(params: { model: string; tokens: number; now?: number }): { ok: true } | { ok: false; reason: string; retryAfterMs: number };
+  reserve(params: {
+    model: string;
+    tokens: number;
+    now?: number;
+  }): { ok: true } | { ok: false; reason: string; retryAfterMs: number };
 }

@@ -32,6 +32,16 @@ guards:
     tier: 0
     action: flag
     failOpen: false
+  - id: output-exfiltration
+    stage: output
+    tier: 0
+    action: block
+    failOpen: false
+  - id: output-canary-leak
+    stage: output
+    tier: 0
+    action: block
+    failOpen: false
   - id: output-citation-validator
     stage: output
     tier: 0

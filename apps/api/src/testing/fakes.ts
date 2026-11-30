@@ -1,3 +1,9 @@
+import {
+  FakeConversationStore,
+  type FakeConversation,
+  type FakeMessage,
+  type FakeRun,
+} from "./conversations.js";
 import type {
   AclPrincipal,
   DocumentStatus,
@@ -88,6 +94,9 @@ interface DocumentRecord {
 
 /** Everything a test may want to inspect after a request. */
 export interface FakeWorld {
+  conversations: Map<string, FakeConversation>;
+  runs: Map<string, FakeRun>;
+  messages: FakeMessage[];
   documents: Map<string, DocumentRecord>;
   versions: Map<string, DocumentVersionRow>;
   jobs: Map<string, IngestionJobRow>;
@@ -100,15 +109,27 @@ export interface FakeWorld {
   corpusVersion: Map<string, number>;
   audit: Array<AuditEntry & { tenantId: string }>;
   published: EventsMessage[];
-  startedWorkflows: Array<{ params: IngestionWorkflowParams; instanceId: string }>;
+  startedWorkflows: Array<{
+    params: IngestionWorkflowParams;
+    instanceId: string;
+  }>;
   presigned: Array<{ key: string; contentType: string; ttlSeconds: number }>;
   /** Counters that prove a call did NOT happen (e.g. no LLM on /v1/search). */
-  calls: { embed: number; llm: number; presign: number; head: number; peek: number };
+  calls: {
+    embed: number;
+    llm: number;
+    presign: number;
+    head: number;
+    peek: number;
+  };
   clock: { now: number };
 }
 
 export function createWorld(): FakeWorld {
   return {
+    conversations: new Map(),
+    runs: new Map(),
+    messages: [],
     documents: new Map(),
     versions: new Map(),
     jobs: new Map(),
@@ -135,12 +156,17 @@ function now(world: FakeWorld): Date {
 // Documents
 // ---------------------------------------------------------------------------
 
-function visibleTo(record: DocumentRecord, principalKeys: readonly string[]): boolean {
+function visibleTo(
+  record: DocumentRecord,
+  principalKeys: readonly string[],
+): boolean {
   if (record.row.deletedAt !== null) return false;
   if (record.row.visibility === "tenant") return true;
   if (record.row.visibility !== "restricted") return false; // fail closed (§12.1)
   const keys = new Set(principalKeys);
-  return record.acl.some((p) => keys.has(`${p.principalType}:${p.principalId}`));
+  return record.acl.some((p) =>
+    keys.has(`${p.principalType}:${p.principalId}`),
+  );
 }
 
 class FakeDocumentStore implements DocumentStore {
@@ -191,13 +217,19 @@ class FakeDocumentStore implements DocumentStore {
 
   async get(
     documentId: string,
-  ): Promise<{ document: DocumentRow; version: DocumentVersionRow | null } | null> {
+  ): Promise<{
+    document: DocumentRow;
+    version: DocumentVersionRow | null;
+  } | null> {
     const record = this.world.documents.get(documentId);
     // Tenant isolation: another tenant's document does not exist here (§12.3).
     if (!record || record.row.tenantId !== this.scope.tenantId) return null;
     const version =
       [...this.world.versions.values()]
-        .filter((v) => v.documentId === documentId && v.tenantId === this.scope.tenantId)
+        .filter(
+          (v) =>
+            v.documentId === documentId && v.tenantId === this.scope.tenantId,
+        )
         .sort((a, b) => b.version - a.version)[0] ?? null;
     return { document: record.row, version };
   }
@@ -213,13 +245,25 @@ class FakeDocumentStore implements DocumentStore {
       .filter((r) => r.row.tenantId === this.scope.tenantId)
       .filter((r) => visibleTo(r, query.principalKeys))
       .filter((r) => (query.status ? r.row.status === query.status : true))
-      .filter((r) => (query.visibility ? r.row.visibility === query.visibility : true))
+      .filter((r) =>
+        query.visibility ? r.row.visibility === query.visibility : true,
+      )
       .map((r) => r.row)
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || a.id.localeCompare(b.id));
+      .sort(
+        (a, b) =>
+          b.createdAt.getTime() - a.createdAt.getTime() ||
+          a.id.localeCompare(b.id),
+      );
 
-    const startIndex = query.cursor ? rows.findIndex((r) => r.id === query.cursor) + 1 : 0;
-    const page = rows.slice(Math.max(0, startIndex), Math.max(0, startIndex) + query.limit);
-    const next = page.length === query.limit ? (page[page.length - 1]?.id ?? null) : null;
+    const startIndex = query.cursor
+      ? rows.findIndex((r) => r.id === query.cursor) + 1
+      : 0;
+    const page = rows.slice(
+      Math.max(0, startIndex),
+      Math.max(0, startIndex) + query.limit,
+    );
+    const next =
+      page.length === query.limit ? (page[page.length - 1]?.id ?? null) : null;
     return { items: page, nextCursor: next };
   }
 
@@ -231,7 +275,8 @@ class FakeDocumentStore implements DocumentStore {
   }): Promise<void> {
     const record = this.world.documents.get(params.documentId);
     const version = this.world.versions.get(params.versionId);
-    if (!record || !version || record.row.tenantId !== this.scope.tenantId) return;
+    if (!record || !version || record.row.tenantId !== this.scope.tenantId)
+      return;
     record.row.status = "uploaded" as DocumentStatus;
     record.row.updatedAt = now(this.world);
     version.status = "uploaded" as DocumentStatus;
@@ -251,7 +296,8 @@ class FakeDocumentStore implements DocumentStore {
     record.row.status = "deleted" as DocumentStatus;
     record.row.updatedAt = record.row.deletedAt;
     for (const version of this.world.versions.values()) {
-      if (version.documentId === documentId) version.status = "deleted" as DocumentStatus;
+      if (version.documentId === documentId)
+        version.status = "deleted" as DocumentStatus;
     }
     // Chunks leave retrieval immediately (§4.5 D).
     for (const chunk of this.world.chunks) {
@@ -281,7 +327,10 @@ class FakeJobStore implements IngestionJobStore {
     private readonly scope: TenantScope,
   ) {}
 
-  async create(params: { versionId: string; kind: string }): Promise<IngestionJobRow> {
+  async create(params: {
+    versionId: string;
+    kind: string;
+  }): Promise<IngestionJobRow> {
     const id = `job_${this.scope.tenantId.slice(0, 8)}_${++this.seq}`;
     const row: IngestionJobRow = {
       id,
@@ -302,7 +351,9 @@ class FakeJobStore implements IngestionJobStore {
     return row;
   }
 
-  async getLatestForVersion(versionId: string): Promise<IngestionJobRow | null> {
+  async getLatestForVersion(
+    versionId: string,
+  ): Promise<IngestionJobRow | null> {
     const matches = [...this.world.jobs.values()].filter(
       (j) => j.tenantId === this.scope.tenantId && j.versionId === versionId,
     );
@@ -326,7 +377,8 @@ class FakeJobStore implements IngestionJobStore {
     if (params.errorDetail !== undefined) row.errorDetail = params.errorDetail;
     if (params.attempts !== undefined) row.attempts = params.attempts;
     if (params.stats) row.stats = params.stats;
-    if (params.status === "running" && !row.startedAt) row.startedAt = now(this.world);
+    if (params.status === "running" && !row.startedAt)
+      row.startedAt = now(this.world);
     if (params.status === "done" || params.status === "failed") {
       row.finishedAt = now(this.world);
     }
@@ -352,7 +404,11 @@ class FakeEmbeddingSpaces implements EmbeddingSpaceStore {
     const existing = this.world.embeddingSpaces.get(key);
     if (existing) return existing.id;
     const id = `space_${this.world.embeddingSpaces.size + 1}`;
-    this.world.embeddingSpaces.set(key, { id, model: params.model, dims: params.dims });
+    this.world.embeddingSpaces.set(key, {
+      id,
+      model: params.model,
+      dims: params.dims,
+    });
     return id;
   }
 
@@ -376,12 +432,16 @@ export function fakeVector(text: string, dims = 8): number[] {
 
 function cosine(a: readonly number[], b: readonly number[]): number {
   let sum = 0;
-  for (let i = 0; i < Math.min(a.length, b.length); i += 1) sum += (a[i] ?? 0) * (b[i] ?? 0);
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1)
+    sum += (a[i] ?? 0) * (b[i] ?? 0);
   return sum;
 }
 
 function tokens(text: string): string[] {
-  return text.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 1);
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length > 1);
 }
 
 interface ChannelFilter {
@@ -391,8 +451,15 @@ interface ChannelFilter {
 }
 
 /** Mirrors the SQL filter in `adapters/neon/stores/retrieval.ts` (§8.6). */
-function searchableChunks(world: FakeWorld, tenantId: string, filter: ChannelFilter): FakeChunk[] {
-  const docIds = filter.documentIds && filter.documentIds.length > 0 ? new Set(filter.documentIds) : null;
+function searchableChunks(
+  world: FakeWorld,
+  tenantId: string,
+  filter: ChannelFilter,
+): FakeChunk[] {
+  const docIds =
+    filter.documentIds && filter.documentIds.length > 0
+      ? new Set(filter.documentIds)
+      : null;
   return world.chunks.filter((chunk) => {
     if (chunk.tenantId !== tenantId) return false;
     if (!chunk.isActive) return false;
@@ -400,7 +467,11 @@ function searchableChunks(world: FakeWorld, tenantId: string, filter: ChannelFil
     const record = world.documents.get(chunk.documentId);
     if (!record || record.row.deletedAt !== null) return false;
     if (!visibleTo(record, filter.principalKeys)) return false;
-    if (!filter.includeQuarantined && chunk.flags.includes("injection_suspected")) return false;
+    if (
+      !filter.includeQuarantined &&
+      chunk.flags.includes("injection_suspected")
+    )
+      return false;
     if (docIds && !docIds.has(chunk.documentId)) return false;
     return true;
   });
@@ -419,7 +490,11 @@ class FakeVectorIndex implements VectorIndex {
     documentIds?: readonly string[];
     includeQuarantined: boolean;
   }): Promise<ScoredId[]> {
-    const candidates = searchableChunks(this.world, this.scope.tenantId, params);
+    const candidates = searchableChunks(
+      this.world,
+      this.scope.tenantId,
+      params,
+    );
     return candidates
       .map((chunk) => ({
         id: chunk.id,
@@ -447,7 +522,11 @@ class FakeLexicalIndex implements LexicalIndex {
     includeQuarantined: boolean;
   }): Promise<ScoredId[]> {
     const queryTokens = new Set(tokens(params.query));
-    const candidates = searchableChunks(this.world, this.scope.tenantId, params);
+    const candidates = searchableChunks(
+      this.world,
+      this.scope.tenantId,
+      params,
+    );
     return candidates
       .map((chunk) => {
         const chunkTokens = tokens(chunk.text);
@@ -475,6 +554,7 @@ class FakeHydrator implements ChunkHydrator {
     principalKeys: readonly string[];
     includeQuarantined: boolean;
     snippetChars: number;
+    textChars?: number;
   }): Promise<HydratedChunk[]> {
     const out: HydratedChunk[] = [];
     for (const hit of params.hits) {
@@ -494,7 +574,10 @@ class FakeHydrator implements ChunkHydrator {
         ordinal: chunk.ordinal,
         score: hit.score,
         channels: [...hit.channels],
-        text: chunk.text.slice(0, params.snippetChars),
+        text: chunk.text.slice(
+          0,
+          Math.max(params.snippetChars, params.textChars ?? 0),
+        ),
         sectionPath: chunk.sectionPath,
         pageStart: chunk.pageStart,
         pageEnd: chunk.pageEnd,
@@ -521,7 +604,8 @@ class FakeUsageStore implements UsageStore {
     for (const event of events) {
       if (event.tenantId !== this.scope.tenantId) continue;
       // `ON CONFLICT (event_id) DO NOTHING` — at-least-once safe (§14.3).
-      if (this.world.usageEvents.some((e) => e.eventId === event.eventId)) continue;
+      if (this.world.usageEvents.some((e) => e.eventId === event.eventId))
+        continue;
       this.world.usageEvents.push(event);
       inserted += 1;
     }
@@ -532,7 +616,8 @@ class FakeUsageStore implements UsageStore {
     let inserted = 0;
     for (const event of events) {
       if (event.tenantId !== this.scope.tenantId) continue;
-      if (this.world.guardrailEvents.some((e) => e.eventId === event.eventId)) continue;
+      if (this.world.guardrailEvents.some((e) => e.eventId === event.eventId))
+        continue;
       this.world.guardrailEvents.push(event);
       inserted += 1;
     }
@@ -543,7 +628,11 @@ class FakeUsageStore implements UsageStore {
     from: Date;
     to: Date;
     groupBy: "day" | "kind" | "model";
-  }): Promise<{ buckets: UsageBucket[]; totalCostMicroUsd: number; totalEvents: number }> {
+  }): Promise<{
+    buckets: UsageBucket[];
+    totalCostMicroUsd: number;
+    totalEvents: number;
+  }> {
     const inWindow = this.world.usageEvents.filter((e) => {
       if (e.tenantId !== this.scope.tenantId) return false;
       const ts = new Date(e.ts).getTime();
@@ -559,7 +648,13 @@ class FakeUsageStore implements UsageStore {
             : (event.model ?? "unknown");
       const bucket =
         groups.get(key) ??
-        ({ key, costMicroUsd: 0, events: 0, inputTokens: 0, outputTokens: 0 } satisfies UsageBucket);
+        ({
+          key,
+          costMicroUsd: 0,
+          events: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+        } satisfies UsageBucket);
       bucket.costMicroUsd += event.costMicroUsd;
       bucket.events += 1;
       bucket.inputTokens += event.inputTokens;
@@ -577,13 +672,17 @@ class FakeUsageStore implements UsageStore {
     const docs = [...this.world.documents.values()].filter(
       (d) => d.row.tenantId === this.scope.tenantId,
     );
-    const chunks = this.world.chunks.filter((c) => c.tenantId === this.scope.tenantId);
+    const chunks = this.world.chunks.filter(
+      (c) => c.tenantId === this.scope.tenantId,
+    );
     return {
       documents: docs.length,
       activeDocuments: docs.filter((d) => d.row.deletedAt === null).length,
       chunks: chunks.length,
       activeChunks: chunks.filter((c) => c.isActive).length,
-      quarantinedChunks: chunks.filter((c) => c.flags.includes("injection_suspected")).length,
+      quarantinedChunks: chunks.filter((c) =>
+        c.flags.includes("injection_suspected"),
+      ).length,
       bytesUsed: chunks.reduce((sum, c) => sum + c.text.length, 0),
       corpusVersion: this.world.corpusVersion.get(this.scope.tenantId) ?? 0,
     };
@@ -606,6 +705,7 @@ class FakeHealth implements HealthStore {
 
 export class FakeBackend implements Backend {
   readonly world: FakeWorld;
+  readonly conversations: Backend["conversations"];
   readonly documents: Backend["documents"];
   readonly jobs: Backend["jobs"];
   readonly usage: Backend["usage"];
@@ -629,20 +729,36 @@ export class FakeBackend implements Backend {
    */
   constructor(
     world: FakeWorld,
-    graphLegs: { entities?: Backend["entities"]; graph?: Backend["graph"] } = {},
+    graphLegs: {
+      entities?: Backend["entities"];
+      graph?: Backend["graph"];
+    } = {},
   ) {
     this.world = world;
+    this.conversations = {
+      forTenant: (scope) => new FakeConversationStore(world, scope),
+    };
     this.entities = graphLegs.entities;
     this.graph = graphLegs.graph;
     this.documents = {
       forTenant: (scope: TenantScope) => new FakeDocumentStore(world, scope),
     };
-    this.jobs = { forTenant: (scope: TenantScope) => new FakeJobStore(world, scope) };
-    this.usage = { forTenant: (scope: TenantScope) => new FakeUsageStore(world, scope) };
+    this.jobs = {
+      forTenant: (scope: TenantScope) => new FakeJobStore(world, scope),
+    };
+    this.usage = {
+      forTenant: (scope: TenantScope) => new FakeUsageStore(world, scope),
+    };
     this.embeddingSpaces = new FakeEmbeddingSpaces(world);
-    this.vector = { forTenant: (scope: TenantScope) => new FakeVectorIndex(world, scope) };
-    this.lexical = { forTenant: (scope: TenantScope) => new FakeLexicalIndex(world, scope) };
-    this.hydrator = { forTenant: (scope: TenantScope) => new FakeHydrator(world, scope) };
+    this.vector = {
+      forTenant: (scope: TenantScope) => new FakeVectorIndex(world, scope),
+    };
+    this.lexical = {
+      forTenant: (scope: TenantScope) => new FakeLexicalIndex(world, scope),
+    };
+    this.hydrator = {
+      forTenant: (scope: TenantScope) => new FakeHydrator(world, scope),
+    };
     this.health = new FakeHealth(world);
   }
 }
@@ -671,16 +787,24 @@ export class FakeObjectStore implements ObjectStore {
       url,
       method: "PUT",
       headers: { "content-type": params.contentType },
-      expiresAt: new Date(this.world.clock.now + params.ttlSeconds * 1000).toISOString(),
+      expiresAt: new Date(
+        this.world.clock.now + params.ttlSeconds * 1000,
+      ).toISOString(),
     };
   }
 
   async head(
     key: string,
-  ): Promise<{ exists: boolean; sizeBytes: number; etag: string | null; contentType: string | null }> {
+  ): Promise<{
+    exists: boolean;
+    sizeBytes: number;
+    etag: string | null;
+    contentType: string | null;
+  }> {
     this.world.calls.head += 1;
     const object = this.world.objects.get(key);
-    if (!object) return { exists: false, sizeBytes: 0, etag: null, contentType: null };
+    if (!object)
+      return { exists: false, sizeBytes: 0, etag: null, contentType: null };
     return {
       exists: true,
       sizeBytes: object.bytes.byteLength,
@@ -708,7 +832,9 @@ export class FakeEventPublisher implements EventPublisher {
 export class FakeWorkflowStarter implements WorkflowStarter {
   constructor(private readonly world: FakeWorld) {}
 
-  async startIngestion(params: IngestionWorkflowParams): Promise<{ instanceId: string }> {
+  async startIngestion(
+    params: IngestionWorkflowParams,
+  ): Promise<{ instanceId: string }> {
     // Deterministic id, exactly like the real adapter (§4.5 A.4).
     const instanceId = `ingest:${params.versionId}`;
     this.world.startedWorkflows.push({ params, instanceId });
@@ -738,7 +864,8 @@ export class FakeEmbeddingProvider implements EmbeddingProvider {
     taskDoc: string;
     taskQuery: string;
   };
-  readonly requests: Array<{ texts: readonly string[]; task: EmbeddingTask }> = [];
+  readonly requests: Array<{ texts: readonly string[]; task: EmbeddingTask }> =
+    [];
 
   constructor(
     private readonly world: FakeWorld,
@@ -763,10 +890,18 @@ export class FakeEmbeddingProvider implements EmbeddingProvider {
     if (this.options.delayMs) {
       await new Promise((resolve) => setTimeout(resolve, this.options.delayMs));
     }
-    const tokens = texts.reduce((sum, t) => sum + Math.max(1, Math.ceil(t.length / 4)), 0);
+    const tokens = texts.reduce(
+      (sum, t) => sum + Math.max(1, Math.ceil(t.length / 4)),
+      0,
+    );
     return {
       vectors: texts.map((t) => fakeVector(t, this.space.dims)),
-      usage: { provider: this.space.provider, model: this.space.model, tokens, cached: false },
+      usage: {
+        provider: this.space.provider,
+        model: this.space.model,
+        tokens,
+        cached: false,
+      },
     };
   }
 }
@@ -814,9 +949,15 @@ export function seedPdfObject(
 }
 
 /** Put a NON-PDF object in the store to exercise the magic-byte rejection. */
-export function seedTextObject(world: FakeWorld, key: string, sizeBytes = 64): void {
+export function seedTextObject(
+  world: FakeWorld,
+  key: string,
+  sizeBytes = 64,
+): void {
   const bytes = new Uint8Array(sizeBytes);
-  bytes.set(new TextEncoder().encode("not a pdf").subarray(0, Math.min(9, sizeBytes)));
+  bytes.set(
+    new TextEncoder().encode("not a pdf").subarray(0, Math.min(9, sizeBytes)),
+  );
   world.objects.set(key, { bytes, contentType: "text/plain" });
 }
 
@@ -903,12 +1044,14 @@ export function seedDocument(
   }
 }
 
-export function scopeFor(params: {
-  tenantId?: string;
-  userId?: string;
-  role?: string;
-  requestId?: string;
-} = {}): TenantScope {
+export function scopeFor(
+  params: {
+    tenantId?: string;
+    userId?: string;
+    role?: string;
+    requestId?: string;
+  } = {},
+): TenantScope {
   const role = params.role ?? "admin";
   return {
     tenantId: params.tenantId ?? TENANT_A,
@@ -937,7 +1080,12 @@ export interface FakeRerankerOptions {
   /** Throw for the first N calls — simulates an error rather than a timeout. */
   failCalls?: number;
   /** Report spend so §14.3 metering can be asserted. Omit for a free reranker. */
-  usage?: { provider: string; model: string; inputTokens: number; cached?: boolean };
+  usage?: {
+    provider: string;
+    model: string;
+    inputTokens: number;
+    cached?: boolean;
+  };
   adapter?: RerankerAdapterName;
 }
 
@@ -981,8 +1129,13 @@ export class FakeReranker implements Reranker {
     }
     const scores = this.options.scoresFor
       ? this.options.scoresFor(params.query, params.candidates)
-      : [...params.candidates].reverse().map((c, i) => ({ id: c.id, score: 0.9 - i * 0.1 }));
-    return { scores, ...(this.options.usage ? { usage: this.options.usage } : {}) };
+      : [...params.candidates]
+          .reverse()
+          .map((c, i) => ({ id: c.id, score: 0.9 - i * 0.1 }));
+    return {
+      scores,
+      ...(this.options.usage ? { usage: this.options.usage } : {}),
+    };
   }
 }
 
@@ -992,7 +1145,11 @@ export interface FakeEntityLinkerOptions {
 }
 
 export class FakeEntityLinker implements EntityLinker {
-  readonly calls: Array<{ query: string; embedding?: readonly number[]; k: number }> = [];
+  readonly calls: Array<{
+    query: string;
+    embedding?: readonly number[];
+    k: number;
+  }> = [];
   private failures: number;
 
   constructor(

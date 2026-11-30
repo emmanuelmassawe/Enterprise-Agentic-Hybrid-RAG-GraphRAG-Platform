@@ -1,3 +1,10 @@
+import {
+  AgentRunSchema,
+  AgentStreamEventSchema,
+  ConversationCreateRequestSchema,
+  ConversationSchema,
+  MessageCreateRequestSchema,
+} from "./agent.js";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import {
   DocumentCompleteRequestSchema,
@@ -37,6 +44,7 @@ export function buildOpenApiDocument(): Record<string, unknown> {
       code: { type: "string" },
       detail: { type: "string" },
       instance: { type: "string" },
+      run_id: { type: "string", format: "uuid" },
     },
   };
 
@@ -52,7 +60,8 @@ export function buildOpenApiDocument(): Record<string, unknown> {
     name: "Idempotency-Key",
     in: "header",
     required: false,
-    description: "Client-generated key; a replay returns the original result (§11).",
+    description:
+      "Client-generated key; a replay returns the original result (§11).",
     schema: { type: "string", minLength: 8, maxLength: 128 },
   };
   const documentId = {
@@ -96,7 +105,10 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           summary: "Best-effort warm-up when the UI opens (agent.md §15.4)",
           security: [{ bearerAuth: [] }],
           responses: {
-            "200": { description: "Warmed", content: json(WarmupResponseSchema) },
+            "200": {
+              description: "Warmed",
+              content: json(WarmupResponseSchema),
+            },
             "401": { description: "Unauthorized", content: problem },
             "429": { description: "Rate limited", content: problem },
           },
@@ -105,7 +117,8 @@ export function buildOpenApiDocument(): Record<string, unknown> {
       "/v1/documents": {
         post: {
           operationId: "initDocumentUpload",
-          summary: "Initialize an upload and get a presigned R2 PUT (agent.md §4.5 A)",
+          summary:
+            "Initialize an upload and get a presigned R2 PUT (agent.md §4.5 A)",
           description:
             "No document bytes are sent to the API: the client uploads directly to R2 " +
             "with the returned presigned URL. Requires `documents:write`.",
@@ -116,12 +129,18 @@ export function buildOpenApiDocument(): Record<string, unknown> {
             content: json(DocumentInitRequestSchema),
           },
           responses: {
-            "201": { description: "Upload initialized", content: json(DocumentInitResponseSchema) },
+            "201": {
+              description: "Upload initialized",
+              content: json(DocumentInitResponseSchema),
+            },
             "400": { description: "Validation failed", content: problem },
             "401": { description: "Unauthorized", content: problem },
             "403": { description: "Forbidden", content: problem },
             "409": { description: "Idempotency conflict", content: problem },
-            "429": { description: "Rate limited or budget exceeded", content: problem },
+            "429": {
+              description: "Rate limited or budget exceeded",
+              content: problem,
+            },
           },
         },
         get: {
@@ -130,20 +149,31 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           security: [{ bearerAuth: [] }],
           parameters: [
             { name: "cursor", in: "query", schema: { type: "string" } },
-            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 200 } },
+            {
+              name: "limit",
+              in: "query",
+              schema: { type: "integer", minimum: 1, maximum: 200 },
+            },
             {
               name: "status",
               in: "query",
-              schema: zodToJsonSchema(DocumentListQuerySchema.shape.status as never),
+              schema: zodToJsonSchema(
+                DocumentListQuerySchema.shape.status as never,
+              ),
             },
             {
               name: "visibility",
               in: "query",
-              schema: zodToJsonSchema(DocumentListQuerySchema.shape.visibility as never),
+              schema: zodToJsonSchema(
+                DocumentListQuerySchema.shape.visibility as never,
+              ),
             },
           ],
           responses: {
-            "200": { description: "Document page", content: json(DocumentListResponseSchema) },
+            "200": {
+              description: "Document page",
+              content: json(DocumentListResponseSchema),
+            },
             "401": { description: "Unauthorized", content: problem },
           },
         },
@@ -151,16 +181,29 @@ export function buildOpenApiDocument(): Record<string, unknown> {
       "/v1/documents/{documentId}/complete": {
         post: {
           operationId: "completeDocumentUpload",
-          summary: "Verify the R2 upload and start the ingestion Workflow (§4.5 A.3)",
+          summary:
+            "Verify the R2 upload and start the ingestion Workflow (§4.5 A.3)",
           security: [{ bearerAuth: [] }],
           parameters: [documentId, idempotencyKey],
-          requestBody: { required: false, content: json(DocumentCompleteRequestSchema) },
+          requestBody: {
+            required: false,
+            content: json(DocumentCompleteRequestSchema),
+          },
           responses: {
-            "200": { description: "Ingestion started", content: json(DocumentCompleteResponseSchema) },
+            "200": {
+              description: "Ingestion started",
+              content: json(DocumentCompleteResponseSchema),
+            },
             "400": { description: "Validation failed", content: problem },
             "404": { description: "Not found", content: problem },
-            "409": { description: "Upload not finished or checksum mismatch", content: problem },
-            "422": { description: "Not a text PDF (needs_ocr / corrupt_pdf)", content: problem },
+            "409": {
+              description: "Upload not finished or checksum mismatch",
+              content: problem,
+            },
+            "422": {
+              description: "Not a text PDF (needs_ocr / corrupt_pdf)",
+              content: problem,
+            },
           },
         },
       },
@@ -171,17 +214,24 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           security: [{ bearerAuth: [] }],
           parameters: [documentId],
           responses: {
-            "200": { description: "Document", content: json(DocumentDetailSchema) },
+            "200": {
+              description: "Document",
+              content: json(DocumentDetailSchema),
+            },
             "404": { description: "Not found", content: problem },
           },
         },
         delete: {
           operationId: "deleteDocument",
-          summary: "Soft delete (excluded from retrieval immediately) + bump corpus_version (§4.5 D)",
+          summary:
+            "Soft delete (excluded from retrieval immediately) + bump corpus_version (§4.5 D)",
           security: [{ bearerAuth: [] }],
           parameters: [documentId, idempotencyKey],
           responses: {
-            "200": { description: "Deleted", content: json(DocumentDeleteResponseSchema) },
+            "200": {
+              description: "Deleted",
+              content: json(DocumentDeleteResponseSchema),
+            },
             "403": { description: "Forbidden", content: problem },
             "404": { description: "Not found", content: problem },
           },
@@ -190,7 +240,8 @@ export function buildOpenApiDocument(): Record<string, unknown> {
       "/v1/search": {
         post: {
           operationId: "search",
-          summary: "Hybrid retrieval only — vector + BM25 [+ graph], RRF-fused (§8)",
+          summary:
+            "Hybrid retrieval only — vector + BM25 [+ graph], RRF-fused (§8)",
           description:
             "No LLM is invoked. `degraded[]` lists channels dropped under timeout or " +
             "quota pressure; results are ACL-filtered at hydration (§8.6).",
@@ -198,38 +249,195 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           parameters: [idempotencyKey],
           requestBody: { required: true, content: json(SearchRequestSchema) },
           responses: {
-            "200": { description: "Fused, ACL-filtered passages", content: json(SearchResponseSchema) },
+            "200": {
+              description: "Fused, ACL-filtered passages",
+              content: json(SearchResponseSchema),
+            },
             "400": { description: "Validation failed", content: problem },
-            "429": { description: "Rate limited or budget exceeded", content: problem },
-            "503": { description: "Degradation ladder exhausted", content: problem },
+            "429": {
+              description: "Rate limited or budget exceeded",
+              content: problem,
+            },
+            "503": {
+              description: "Degradation ladder exhausted",
+              content: problem,
+            },
+          },
+        },
+      },
+      "/v1/conversations": {
+        post: {
+          operationId: "createConversation",
+          summary: "Create an actor-owned conversation",
+          description:
+            "Requires documents:read. Identity is derived from verified authentication, never the request body. A repeated key with a changed title is a conflict.",
+          security: [{ bearerAuth: [] }],
+          parameters: [idempotencyKey],
+          requestBody: {
+            required: true,
+            content: json(ConversationCreateRequestSchema),
+          },
+          responses: {
+            "201": {
+              description: "Created or replayed",
+              content: json(ConversationSchema),
+            },
+            "400": { description: "Invalid body or key", content: problem },
+            "401": { description: "Unauthorized", content: problem },
+            "403": {
+              description: "Forbidden or user not provisioned",
+              content: problem,
+            },
+            "409": {
+              description: "Key reused with changed payload",
+              content: problem,
+            },
+            "503": { description: "Storage unavailable", content: problem },
+          },
+        },
+      },
+      "/v1/conversations/{conversationId}/messages": {
+        post: {
+          operationId: "createConversationMessage",
+          summary:
+            "Persist a user turn and execute a buffered read-only agent run",
+          description:
+            "Requires documents:read and conversation ownership (admins cannot bypass ownership). SSE emits status, citations, optional degraded, then done or error. No provisional token events are emitted. Each data field is JSON for the named event; see x-event-schema for the discriminated envelope. Answer content is released only after verification, metering and atomic final persistence. Replays reauthorize current evidence ACLs, content hashes and versions. Last-Event-ID resume is not supported: retry the POST with the original Idempotency-Key and body. Running/failed/expired keyed runs return 409, never restart; a new attempt needs a new key. Without a key, each request is a new run. Previous turns are persisted but are not yet model context.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            {
+              name: "conversationId",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+            idempotencyKey,
+          ],
+          requestBody: {
+            required: true,
+            content: json(MessageCreateRequestSchema),
+          },
+          responses: {
+            "200": {
+              description:
+                "Buffered SSE; errors after headers are error events, not HTTP status changes. Responses are no-store.",
+              headers: {
+                "X-Run-Id": {
+                  description: "Run identifier for metadata polling",
+                  schema: { type: "string", format: "uuid" },
+                },
+                "Idempotency-Replayed": {
+                  schema: { type: "string", enum: ["true", "false"] },
+                },
+              },
+              content: {
+                "text/event-stream": {
+                  schema: { type: "string" },
+                  "x-event-schema": zodToJsonSchema(
+                    AgentStreamEventSchema as never,
+                  ),
+                },
+              },
+            },
+            "400": {
+              description: "Invalid body, key or identifier",
+              content: problem,
+            },
+            "401": { description: "Unauthorized", content: problem },
+            "403": {
+              description: "Forbidden or replay evidence no longer authorized",
+              content: problem,
+            },
+            "404": {
+              description: "Conversation not owned by caller or absent",
+              content: problem,
+            },
+            "409": {
+              description:
+                "Changed payload or run is running/failed/expired; run_id identifies the conflicting run",
+              content: problem,
+            },
+            "429": {
+              description:
+                "Conversation depth or per-user concurrency exceeded",
+              content: problem,
+            },
+            "503": {
+              description: "Admission/storage unavailable",
+              content: problem,
+            },
+          },
+        },
+      },
+      "/v1/runs/{runId}": {
+        get: {
+          operationId: "getAgentRun",
+          summary: "Get actor-owned run metadata only",
+          description:
+            "Requires documents:read and conversation ownership. Never returns stored answers, messages, prompts or evidence text. Expired leases become failed with run_expired. Counters on abandoned runs may be incomplete and are labelled usageEstimated. Responses are no-store.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            {
+              name: "runId",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "Run metadata",
+              content: json(AgentRunSchema),
+            },
+            "400": { description: "Invalid identifier", content: problem },
+            "401": { description: "Unauthorized", content: problem },
+            "403": { description: "Forbidden", content: problem },
+            "404": {
+              description: "Run not owned by caller or absent",
+              content: problem,
+            },
+            "503": { description: "Storage unavailable", content: problem },
           },
         },
       },
       "/v1/usage": {
         get: {
           operationId: "getUsage",
-          summary: "Tenant usage and cost, plus storage metrics (admin only, §14)",
+          summary:
+            "Tenant usage and cost, plus storage metrics (admin only, §14)",
           security: [{ bearerAuth: [] }],
           parameters: [
             {
               name: "from",
               in: "query",
-              schema: zodToJsonSchema(UsageSummaryQuerySchema.shape.from as never),
+              schema: zodToJsonSchema(
+                UsageSummaryQuerySchema.shape.from as never,
+              ),
             },
             {
               name: "to",
               in: "query",
-              schema: zodToJsonSchema(UsageSummaryQuerySchema.shape.to as never),
+              schema: zodToJsonSchema(
+                UsageSummaryQuerySchema.shape.to as never,
+              ),
             },
             {
               name: "groupBy",
               in: "query",
-              schema: zodToJsonSchema(UsageSummaryQuerySchema.shape.groupBy as never),
+              schema: zodToJsonSchema(
+                UsageSummaryQuerySchema.shape.groupBy as never,
+              ),
             },
           ],
           responses: {
-            "200": { description: "Usage summary", content: json(UsageSummaryResponseSchema) },
-            "403": { description: "Forbidden (admin role required)", content: problem },
+            "200": {
+              description: "Usage summary",
+              content: json(UsageSummaryResponseSchema),
+            },
+            "403": {
+              description: "Forbidden (admin role required)",
+              content: problem,
+            },
           },
         },
       },

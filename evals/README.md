@@ -11,18 +11,20 @@ runners and datasets land with the phases that need them:
   deferred until a live corpus and a BM25 adapter exist — ADR-0015, ADR-0005.
 - **Phase 2**: + nDCG gain gate for graph expansion (must beat vector+BM25).
 - **Phase 3**: groundedness, citation precision, red-team ASR (CI ≤20 cases,
-  nightly full run).
+  nightly full run). `redteam/` currently contains synthetic seed specifications
+  only, **not** PDFs, an execution harness, or measured acceptance results. See
+  `docs/phase-3.md` for implementation status.
 
 ## Record format
 
 ```jsonc
 {
   "id": "r-0001",
-  "tenant_id": "eval-tenant",          // synthetic tenant, never prod data
+  "tenant_id": "eval-tenant", // synthetic tenant, never prod data
   "question": "…",
-  "expected_chunk_ids": ["…"],          // ids only — no document text in evals
+  "expected_chunk_ids": ["…"], // ids only — no document text in evals
   "expected_answer_contains": ["…"],
-  "labels": { "needs_graph": false }
+  "labels": { "needs_graph": false },
 }
 ```
 

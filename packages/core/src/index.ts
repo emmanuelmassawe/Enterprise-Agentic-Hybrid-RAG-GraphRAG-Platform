@@ -8,6 +8,7 @@
  */
 
 export * from "./acl.js";
+export * from "./agent.js";
 export * from "./cache-keys.js";
 export * from "./circuit-breaker.js";
 export * from "./degradation.js";

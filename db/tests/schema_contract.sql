@@ -22,6 +22,13 @@ BEGIN
   -- and services/ingest-graph/src/ingest_graph/adapters/neon_repo.py.
   FOR required IN
     SELECT * FROM (VALUES
+      ('conversations',      'request_sha256'),
+      ('agent_runs',         'request_sha256'),
+      ('agent_runs',         'lease_expires_at'),
+      ('agent_runs',         'result'),
+      ('agent_runs',         'evidence_state'),
+      ('agent_runs',         'reserved_usage'),
+      ('agent_runs',         'usage_estimated'),
       ('tenants',            'id'),
       ('tenants',            'corpus_version'),
       ('tenants',            'plan'),

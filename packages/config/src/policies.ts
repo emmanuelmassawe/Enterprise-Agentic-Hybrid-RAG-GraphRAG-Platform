@@ -104,9 +104,9 @@ export interface GuardrailsPolicy {
   version: number;
   guards: Array<{
     id: string;
-    stage: string;
-    tier: number;
-    action: string;
+    stage: "input" | "ingest" | "retrieval" | "output" | "tool";
+    tier: 0 | 1 | 2;
+    action: "allow" | "flag" | "redact" | "block" | "escalate";
     failOpen: boolean;
   }>;
   tier1InvocationRateMax: number;
@@ -179,6 +179,105 @@ export interface IngestionPolicy {
   };
 }
 
+/** One §9.2 budget set. Degraded mode swaps in a smaller one (§15.3). */
+export interface AgentBudget {
+  maxSteps: number;
+  maxRetrievalRounds: number;
+  maxLlmCalls: number;
+  maxInputTokens: number;
+  wallTimeMs: number;
+  maxToolCalls: number;
+  /** §14.4 per-run cost cap, in integer micro-USD. */
+  maxCostMicroUsd: number;
+}
+
+/** Agent-loop tuning (agent.md §8.7, §9.1-§9.6, §10.3, §15.1): policies/agent.yaml. */
+export interface AgentPolicy {
+  version: number;
+  safety: { model: string; timeoutMs: number; maxOutputTokens: number };
+  execution: {
+    controlOutputTokens: number;
+    inputOverheadTokens: number;
+    retrievalTimeoutMs: number;
+    hydrateTimeoutMs: number;
+    maxQueryChars: number;
+    maxEvidenceChunks: number;
+    maxContextChars: number;
+    maxAnswerChars: number;
+  };
+  router: {
+    model: string;
+    timeoutMs: number;
+    /** §8.7: uncertain or rate-limited ⇒ this route. */
+    uncertainRoute: "lookup";
+    minConfidence: number;
+    heuristicShortCircuit: boolean;
+    maxHeuristicChars: number;
+  };
+  budgets: AgentBudget;
+  degradedBudgets: AgentBudget;
+  grade: {
+    sufficientScore: number;
+    ambiguousBandLow: number;
+    model: string;
+    timeoutMs: number;
+    maxClaims: number;
+  };
+  synthesize: {
+    model: string;
+    ttftTimeoutMs: number;
+    timeoutMs: number;
+    maxOutputTokens: number;
+    temperature: number;
+    citationFormat: string;
+    stream: boolean;
+  };
+  verify: {
+    model: string;
+    timeoutMs: number;
+    maxClaimsPerRun: number;
+    reviseOnce: boolean;
+    minGroundedFraction: number;
+  };
+  abstain: {
+    minConfidence: number;
+    whenNoEvidence: boolean;
+  };
+  /** §10.3 generation stage: spotlighting + canary. */
+  prompts: {
+    boundaryTokenChars: number;
+    canaryTokenChars: number;
+    instructionsAfterData: boolean;
+    maxUntrustedCharsPerChunk: number;
+  };
+  conversation: {
+    maxConcurrentRuns: number;
+    completionGraceMs: number;
+    maxTurnsBeforeSummary: number;
+    maxDepth: number;
+    summaryModel: string;
+  };
+  /** §9.5 answer review-queue triggers. */
+  review: {
+    confidenceThreshold: number;
+    sampleRate: number;
+    onGuardFlag: boolean;
+    onNegativeFeedback: boolean;
+  };
+  /** §15.1 targets to measure against, not guarantees. */
+  latency: {
+    ttftMs: number;
+    inputGuardsMs: number;
+    routeEmbedMs: number;
+    retrievalMs: number;
+    graphMs: number;
+    fusionHydrateMs: number;
+    rerankMs: number;
+    finalHydrateMs: number;
+    llmTtftMs: number;
+  };
+}
+
 export type PolicyName =
   | "plans"
   | "hitl"
@@ -186,7 +285,8 @@ export type PolicyName =
   | "guardrails"
   | "prices"
   | "email"
-  | "ingestion";
+  | "ingestion"
+  | "agent";
 
 const ajv = new Ajv2020({ strict: true });
 
@@ -201,7 +301,28 @@ export function validatePolicy(
 ): string[] {
   const validate = ajv.compile(schema as object);
   const ok = validate(doc);
-  if (ok) return [];
+  if (ok) {
+    if (name !== "agent") return [];
+    // Cross-field invariants are not expressible in portable JSON Schema.
+    // This cast follows successful schema validation, never raw YAML parsing.
+    const policy = doc as AgentPolicy;
+    const errors: string[] = [];
+    for (const key of Object.keys(policy.budgets) as (keyof AgentBudget)[]) {
+      if (policy.degradedBudgets[key] > policy.budgets[key])
+        errors.push(
+          `agent: /degradedBudgets/${key} must not exceed normal budget`,
+        );
+    }
+    if (policy.grade.ambiguousBandLow > policy.grade.sufficientScore)
+      errors.push(
+        "agent: /grade/ambiguousBandLow must not exceed sufficientScore",
+      );
+    if (policy.synthesize.ttftTimeoutMs > policy.synthesize.timeoutMs)
+      errors.push(
+        "agent: synthesis TTFT timeout must not exceed completion timeout",
+      );
+    return errors;
+  }
   return (validate.errors ?? []).map(
     (e) => `${name}: ${e.instancePath || "/"} ${e.message ?? "invalid"}`,
   );

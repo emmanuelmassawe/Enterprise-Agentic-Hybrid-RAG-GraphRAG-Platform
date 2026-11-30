@@ -1,5 +1,10 @@
+import { createNeonConversationStoreFactory } from "./stores/conversations.js";
 import { Kysely } from "kysely";
-import type { Backend, GraphIndexFactory, HealthStore } from "../../ports/index.js";
+import type {
+  Backend,
+  GraphIndexFactory,
+  HealthStore,
+} from "../../ports/index.js";
 import { NeonPoolDialect } from "./dialect.js";
 import { createNeonHealthStore } from "./health.js";
 import type { Database } from "./schema.js";
@@ -7,7 +12,10 @@ import { createNeonEmbeddingSpaceStore } from "./stores/embedding-space.js";
 import { createNeonEntityLinkerFactory } from "./stores/entities.js";
 import { createNeonDocumentStoreFactory } from "./stores/documents.js";
 import { createNeonIngestionJobStoreFactory } from "./stores/jobs.js";
-import { createNeonRetrievalFactories, type RetrievalAdapterOptions } from "./stores/retrieval.js";
+import {
+  createNeonRetrievalFactories,
+  type RetrievalAdapterOptions,
+} from "./stores/retrieval.js";
 import { createNeonUsageStoreFactory } from "./stores/usage.js";
 
 /**
@@ -44,6 +52,7 @@ export function createNeonBackend(
   const retrieval = createNeonRetrievalFactories(db, opts);
   return {
     db,
+    conversations: createNeonConversationStoreFactory(db),
     documents: createNeonDocumentStoreFactory(db),
     jobs: createNeonIngestionJobStoreFactory(db),
     usage: createNeonUsageStoreFactory(db),
