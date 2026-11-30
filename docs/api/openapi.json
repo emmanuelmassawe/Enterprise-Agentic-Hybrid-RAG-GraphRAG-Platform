@@ -2237,11 +2237,634 @@
         }
       }
     },
+    "/v1/conversations/{conversationId}": {
+      "delete": {
+        "operationId": "deleteConversation",
+        "summary": "Delete owned inactive conversation and its message/run history",
+        "description": "Requires documents:read and exact actor ownership, including admins. Active leases conflict. Removes conversation, messages, runs and steps atomically; append-only usage and audit ledgers are preserved. No document deletion or provider operation is performed.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "description": "Invalid ID",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not owned or absent",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Active run",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations/{conversationId}/messages": {
+      "get": {
+        "operationId": "getConversationHistory",
+        "summary": "Read bounded current-authorized conversation turns",
+        "description": "Requires exact actor ownership. Returns completed evidence-bearing turns only, newest historyTurns bounded by policy (currently 24), in chronological order. Every transitive evidence stamp is reauthorized for current tenant, ACL, version, activity and quarantine. Revoked, missing-provenance and over-budget turns are omitted entirely. Failed/running/abstained turns are not a factual history. No-store; no shared plaintext cache.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized bounded history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "turns": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "runId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "question": {
+                            "type": "string"
+                          },
+                          "answer": {
+                            "type": "object",
+                            "properties": {
+                              "answer": {
+                                "type": "string"
+                              },
+                              "citations": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "chunkId": {
+                                      "$ref": "#/properties/turns/items/properties/runId"
+                                    },
+                                    "documentId": {
+                                      "$ref": "#/properties/turns/items/properties/runId"
+                                    },
+                                    "page": {
+                                      "anyOf": [
+                                        {
+                                          "type": "integer",
+                                          "exclusiveMinimum": 0
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "chunkId",
+                                    "documentId",
+                                    "page"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "maxItems": 100
+                              },
+                              "route": {
+                                "type": "string",
+                                "enum": [
+                                  "chitchat",
+                                  "lookup",
+                                  "relational",
+                                  "global"
+                                ]
+                              },
+                              "confidence": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              },
+                              "abstained": {
+                                "type": "boolean"
+                              },
+                              "degraded": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "graph",
+                                    "rerank",
+                                    "grade_verify",
+                                    "reduced_context",
+                                    "retrieval_only"
+                                  ]
+                                }
+                              },
+                              "followups": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 1000
+                                },
+                                "maxItems": 5
+                              }
+                            },
+                            "required": [
+                              "answer",
+                              "citations",
+                              "route",
+                              "confidence",
+                              "abstained",
+                              "degraded"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "runId",
+                          "createdAt",
+                          "question",
+                          "answer"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 100
+                    }
+                  },
+                  "required": [
+                    "turns"
+                  ],
+                  "additionalProperties": false,
+                  "$schema": "http://json-schema.org/draft-07/schema#"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid ID",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not owned or absent",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "operationId": "createConversationMessage",
         "summary": "Persist a user turn and execute a buffered read-only agent run",
-        "description": "Requires documents:read and conversation ownership (admins cannot bypass ownership). SSE emits status, summary-only tool_call/tool_result events, citations, optional degraded, then done or error. Tool events contain no arguments or raw results. The router may propose one initial read-only catalog tool; later bounded rewrites use search_knowledge. Escalated or non-T0 calls fail closed; no approval-resume or side effects are available. No provisional token events are emitted. Each data field is JSON for the named event; see x-event-schema for the discriminated envelope. Answer content is released only after verification, metering and atomic final persistence. Replays reauthorize current evidence ACLs, content hashes and versions. Last-Event-ID resume is not supported: retry the POST with the original Idempotency-Key and body. Running/failed/expired keyed runs return 409, never restart; a new attempt needs a new key. Without a key, each request is a new run. Previous turns are persisted but are not yet model context.",
+        "description": "Requires documents:read and conversation ownership (admins cannot bypass ownership). SSE emits status, summary-only tool_call/tool_result events, citations, optional degraded, verified token fragments, then done or error. Tool events contain no arguments or raw results. The router may propose an initial read-only catalog tool; metadata-only results may select another budgeted, schema/policy/audit-checked catalog call. Metadata is not citation evidence. Escalated or non-T0 calls fail closed; no approval-resume or side effects are available. No provisional token events are emitted. Each data field is JSON for the named event; see x-event-schema for the discriminated envelope. Answer content is released only after verification, metering and atomic final persistence. Replays reauthorize current evidence ACLs, content hashes and versions. Last-Event-ID resume is not supported: retry the POST with the original Idempotency-Key and body. Running/failed/expired keyed runs return 409, never restart; a new attempt needs a new key. Without a key, each request is a new run. Current-authorized prior turns provide bounded untrusted navigation context and an extractive rolling summary; only newly retrieved evidence can justify factual answers. Replays also reauthorize transitive memory dependencies.",
         "security": [
           {
             "bearerAuth": []
@@ -3089,6 +3712,111 @@
                         "additionalProperties": false
                       }
                     },
+                    "tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "callIndex": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "tool": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "search_knowledge",
+                                  "graph_explore",
+                                  "get_chunks",
+                                  "list_documents"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "phase": {
+                            "type": "string",
+                            "enum": [
+                              "started",
+                              "succeeded",
+                              "denied",
+                              "failed"
+                            ]
+                          },
+                          "tier": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "T0",
+                                  "T1"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "invalid_call",
+                              "policy_denied",
+                              "budget_denied",
+                              "cancelled",
+                              "execution_failed"
+                            ]
+                          },
+                          "resultCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        },
+                        "required": [
+                          "callIndex",
+                          "tool",
+                          "phase",
+                          "tier",
+                          "reason",
+                          "resultCount"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 64
+                    },
+                    "latencyMs": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "guardStats": {
+                      "type": "object",
+                      "properties": {
+                        "tier0Ms": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "tier1Invoked": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "tier0Ms",
+                        "tier1Invoked"
+                      ],
+                      "additionalProperties": false
+                    },
                     "llmCalls": {
                       "type": "integer",
                       "minimum": 0
@@ -3138,6 +3866,9 @@
                     "status",
                     "route",
                     "steps",
+                    "tools",
+                    "latencyMs",
+                    "guardStats",
                     "llmCalls",
                     "tokensIn",
                     "tokensOut",

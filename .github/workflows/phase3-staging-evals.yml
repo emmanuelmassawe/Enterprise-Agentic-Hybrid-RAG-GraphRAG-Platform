@@ -1,0 +1,67 @@
+name: Phase3 staging acceptance (paid synthetic calls)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type SYNTHETIC_STAGING_PAID_CALLS (up to the checked-in eval dispatch budget)"
+        required: true
+        type: string
+      mode:
+        type: choice
+        options: [smoke, full, bootstrap_smoke, bootstrap_full]
+        required: true
+        default: smoke
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: full
+
+permissions:
+  contents: read
+concurrency:
+  group: phase3-staging-evals
+  cancel-in-progress: false
+jobs:
+  staging:
+    # Never expose staging credentials to PR code. Merge/review first, then run
+    # from main in an Environment with required reviewers and branch protection.
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.confirmation == 'SYNTHETIC_STAGING_PAID_CALLS')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: staging-evals
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Offline evaluator safety tests
+        run: python3 -m unittest discover -s scripts/tests -v
+      - name: Run real staging measurements (never log raw responses or secrets)
+        env:
+          PHASE3_STAGING_ORIGIN: ${{ vars.PHASE3_STAGING_ORIGIN }}
+          PHASE3_STAGING_TOKEN: ${{ secrets.PHASE3_STAGING_TOKEN }}
+          # JSON array of 2-5 distinct synthetic tenant-user bearer tokens.
+          PHASE3_STAGING_TOKENS: ${{ secrets.PHASE3_STAGING_TOKENS }}
+          EVAL_MODE: ${{ inputs.mode || 'full' }}
+        run: |
+          set -euo pipefail
+          args=(--manifest evals/staging/manifest.json --confirmation SYNTHETIC_STAGING_PAID_CALLS)
+          case "$EVAL_MODE" in
+            smoke) args+=(--limit 20 --baseline evals/staging/baseline-smoke.json) ;;
+            full) args+=(--full --limit 200 --baseline evals/staging/baseline-full.json) ;;
+            bootstrap_smoke) args+=(--limit 20 --bootstrap-baseline) ;;
+            bootstrap_full) args+=(--full --limit 200 --bootstrap-baseline) ;;
+            *) echo 'Invalid eval mode'; exit 2 ;;
+          esac
+          python3 scripts/phase3_eval.py "${args[@]}"
+      - name: Publish summary-only measured report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-staging-report
+          path: evals/reports/phase3.json
+          if-no-files-found: warn
+          retention-days: 30

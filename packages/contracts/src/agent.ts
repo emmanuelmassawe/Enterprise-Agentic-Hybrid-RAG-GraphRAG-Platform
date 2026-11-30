@@ -68,6 +68,12 @@ export const AgentRunSchema = z.object({
   status: z.enum(AGENT_RUN_STATUSES),
   route: z.enum(RETRIEVAL_ROUTES).nullable(),
   steps: z.array(AgentStepSchema),
+  tools: z.array(AgentToolEventSchema).max(64),
+  latencyMs: z.number().int().nonnegative().nullable(),
+  guardStats: z.object({
+    tier0Ms: z.number().int().nonnegative(),
+    tier1Invoked: z.boolean(),
+  }),
   llmCalls: z.number().int().nonnegative(),
   tokensIn: z.number().int().nonnegative(),
   tokensOut: z.number().int().nonnegative(),
@@ -78,9 +84,22 @@ export const AgentRunSchema = z.object({
   errorCode: z.string().nullable(),
 });
 
+export const ConversationHistorySchema = z.object({
+  turns: z
+    .array(
+      z.object({
+        runId: UuidSchema,
+        createdAt: z.string().datetime(),
+        question: z.string(),
+        answer: AgentAnswerSchema,
+      }),
+    )
+    .max(100),
+});
+
 /** Read-only Phase-3 event payloads; approval events arrive with HITL in Phase 4.
- * `token` is provisional. A client must replace it with the verified `done`
- * answer, or discard it on error. Never render model HTML as trusted markup.
+ * `token` is a bounded fragment of the persisted, verified final answer, never
+ * a provisional provider token. `done` is the authoritative complete answer. Never render model HTML as trusted markup.
  */
 export const AgentStreamEventSchema = z.discriminatedUnion("event", [
   z.object({ event: z.literal("tool_call"), data: AgentToolEventSchema }),

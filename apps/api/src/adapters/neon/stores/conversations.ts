@@ -2,6 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import {
   AgentAnswerSchema,
+  AgentToolEventSchema,
   AGENT_RUN_STATUSES,
   RETRIEVAL_ROUTES,
 } from "@platform/contracts";
@@ -118,6 +119,14 @@ class NeonConversationStore implements ConversationStore {
       createdAt: iso(row.created_at),
       leaseExpiresAt: row.lease_expires_at ? iso(row.lease_expires_at) : null,
       errorCode: row.error_code == null ? null : String(row.error_code),
+      toolEvents: z
+        .array(AgentToolEventSchema)
+        .max(64)
+        .parse(row.tool_events ?? []),
+      guardStats: z
+        .object({ tier0Ms: Count, tier1Invoked: z.boolean() })
+        .parse(row.guard_stats ?? { tier0Ms: 0, tier1Invoked: false }),
+      latencyMs: row.latency_ms == null ? null : Count.parse(row.latency_ms),
       traces: steps.rows.map((s) => {
         const summary = z
           .object({
@@ -223,6 +232,56 @@ class NeonConversationStore implements ConversationStore {
       return { created: true, run };
     });
   }
+  async history(conversationId: string, limit: number) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
+      throw new ConversationError("validation_failed");
+    return this.tx(async (tx) => {
+      const owner = await this.owner(tx);
+      if (!owner || !(await this.findConversation(tx, conversationId, owner)))
+        throw new ConversationError("not_found");
+      const rows = await sql<Record<string, unknown>>`
+        select r.id, r.created_at, r.result, r.evidence_state, m.content as question
+        from agent_runs r
+        join conversations c on c.id = r.conversation_id and c.tenant_id = r.tenant_id
+        join messages m on m.run_id = r.id and m.tenant_id = r.tenant_id and m.conversation_id = c.id and m.role = 'user'
+        where r.tenant_id = ${this.scope.tenantId} and c.user_id = ${owner}::uuid and r.user_id = ${owner}::uuid
+          and c.id = ${conversationId}::uuid and r.status = 'done' and r.result is not null
+        order by r.created_at desc, r.id desc limit ${limit}`.execute(tx);
+      return rows.rows.map((row) => ({
+        runId: String(row.id),
+        createdAt: iso(row.created_at),
+        question: String(row.question),
+        answer: AgentAnswerSchema.parse(row.result),
+        evidenceState: Evidence.parse(row.evidence_state),
+      }));
+    });
+  }
+  async delete(conversationId: string) {
+    await this.tx(async (tx) => {
+      const owner = await this.owner(tx);
+      if (!owner) throw new ConversationError("not_found");
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`${this.scope.tenantId}:${owner}`}, 0))`.execute(
+        tx,
+      );
+      if (!(await this.findConversation(tx, conversationId, owner)))
+        throw new ConversationError("not_found");
+      await this.expire(tx, owner);
+      const active =
+        await sql`select id from agent_runs where tenant_id = ${this.scope.tenantId} and user_id = ${owner}::uuid and conversation_id = ${conversationId}::uuid and status = 'running' limit 1`.execute(
+          tx,
+        );
+      if (active.rows.length) throw new ConversationError("conflict");
+      await sql`insert into audit_log (tenant_id, actor, action, target_type, target_id, meta) values (${this.scope.tenantId}, ${this.scope.userId}, 'conversation.delete', 'conversation', ${conversationId}, '{}'::jsonb)`.execute(
+        tx,
+      );
+      await sql`delete from agent_runs where tenant_id = ${this.scope.tenantId} and user_id = ${owner}::uuid and conversation_id = ${conversationId}::uuid`.execute(
+        tx,
+      );
+      await sql`delete from conversations where tenant_id = ${this.scope.tenantId} and user_id = ${owner}::uuid and id = ${conversationId}::uuid`.execute(
+        tx,
+      );
+    });
+  }
   async getRun(id: string) {
     return this.tx(async (tx) => {
       const owner = await this.owner(tx);
@@ -248,13 +307,32 @@ class NeonConversationStore implements ConversationStore {
         throw new ConversationError("conflict", runId);
     });
   }
+  async recordToolEvent(
+    runId: string,
+    event: Parameters<ConversationStore["recordToolEvent"]>[1],
+  ) {
+    const validated = AgentToolEventSchema.parse(event);
+    await this.tx(async (tx) => {
+      const owner = await this.owner(tx);
+      if (!owner) throw new ConversationError("not_found");
+      const updated =
+        await sql`update agent_runs r set tool_events = r.tool_events || ${JSON.stringify([validated])}::jsonb
+        where r.id = ${runId}::uuid and r.tenant_id = ${this.scope.tenantId} and r.user_id = ${owner}::uuid and r.status = 'running' and r.lease_expires_at > clock_timestamp()
+          and jsonb_array_length(r.tool_events) < 64
+          and exists (select 1 from conversations c where c.id = r.conversation_id and c.tenant_id = r.tenant_id and c.user_id = ${owner}::uuid) returning id`.execute(
+          tx,
+        );
+      if (updated.rows.length !== 1)
+        throw new ConversationError("conflict", runId);
+    });
+  }
   async complete(input: Parameters<ConversationStore["complete"]>[0]) {
     await this.tx(async (tx) => {
       const owner = await this.owner(tx);
       if (!owner) throw new ConversationError("not_found");
       // Conditional UPDATE locks the run and fences expired/stale completions.
       const updated =
-        await sql`update agent_runs r set status = ${input.answer.abstained ? "abstained" : "done"}, route = ${input.answer.route}, result = ${JSON.stringify(input.answer)}::jsonb, evidence_state = ${JSON.stringify(input.evidenceState)}::jsonb, reserved_usage = ${JSON.stringify(input.reservedUsage)}::jsonb, llm_calls = ${input.usage.llmCalls}, tokens_in = ${input.usage.tokensIn}, tokens_out = ${input.usage.tokensOut}, cost_micro_usd = ${input.usage.costMicroUsd}, usage_estimated = ${input.usage.usageEstimated}, steps = ${input.reservedUsage.steps}, latency_ms = ${input.latencyMs}, degraded = ${input.answer.degraded}::text[], lease_expires_at = null
+        await sql`update agent_runs r set guard_stats = ${JSON.stringify(input.guardStats ?? { tier0Ms: 0, tier1Invoked: false })}::jsonb, status = ${input.answer.abstained ? "abstained" : "done"}, route = ${input.answer.route}, result = ${JSON.stringify(input.answer)}::jsonb, evidence_state = ${JSON.stringify(input.evidenceState)}::jsonb, reserved_usage = ${JSON.stringify(input.reservedUsage)}::jsonb, llm_calls = ${input.usage.llmCalls}, tokens_in = ${input.usage.tokensIn}, tokens_out = ${input.usage.tokensOut}, cost_micro_usd = ${input.usage.costMicroUsd}, usage_estimated = ${input.usage.usageEstimated}, steps = ${input.reservedUsage.steps}, latency_ms = ${input.latencyMs}, degraded = ${input.answer.degraded}::text[], lease_expires_at = null
         where r.id = ${input.runId}::uuid and r.tenant_id = ${this.scope.tenantId} and r.user_id = ${owner}::uuid and r.status = 'running' and r.lease_expires_at > clock_timestamp() and exists (select 1 from conversations c where c.id = r.conversation_id and c.tenant_id = r.tenant_id and c.user_id = ${owner}::uuid) returning r.conversation_id`.execute(
           tx,
         );

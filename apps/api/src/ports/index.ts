@@ -1,3 +1,5 @@
+import type { MaintenanceStoreFactory } from "./maintenance.js";
+export * from "./maintenance.js";
 import type { ConversationStoreFactory } from "./conversations.js";
 export * from "./conversations.js";
 import type {
@@ -498,6 +500,7 @@ export interface ToolAuditStoreFactory {
 }
 
 export interface Backend {
+  maintenance: MaintenanceStoreFactory;
   toolAudit: ToolAuditStoreFactory;
   conversations: ConversationStoreFactory;
   documents: DocumentStoreFactory;

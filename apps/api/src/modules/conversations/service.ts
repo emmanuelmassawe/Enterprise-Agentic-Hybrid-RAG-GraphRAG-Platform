@@ -3,7 +3,7 @@ import {
   type AgentToolEvent,
   type AgentAnswer,
 } from "@platform/contracts";
-import { principalKeys, sha256Hex } from "@platform/core";
+import { sha256Hex } from "@platform/core";
 import type { ApiDeps } from "../../deps.js";
 import {
   ConversationError,
@@ -14,7 +14,13 @@ import {
 } from "../../ports/index.js";
 import { executeReadOnlyRun } from "../agent/execute.js";
 import { AGENT_PROMPT_VERSION } from "../agent/prompts.js";
-import { AgentExecutionFailure, agentDeadline } from "../agent/run.js";
+import { AgentExecutionFailure } from "../agent/run.js";
+import {
+  authorizedHistory,
+  rollingMemory,
+  currentMemoryEvidence,
+  stampsMatch,
+} from "./memory.js";
 import type { AgentTrace } from "../agent/types.js";
 
 /** SHA-256-based UUIDv8, scoped to tenant/actor/operation/key. No raw key is
@@ -52,10 +58,7 @@ export interface PreparedMessage {
   content: string;
 }
 
-/** Phase-3 history is persisted, but not blindly re-fed to models. Old assistant
- * text may contain now-revoked evidence; rolling memory needs its own ACL-aware
- * implementation. Each turn currently answers its explicit question only.
- */
+/** Admit before model/tool I/O; memory is loaded only for a newly owned run. */
 export async function prepareMessage(
   deps: ApiDeps,
   scope: TenantScope,
@@ -108,26 +111,14 @@ export async function authorizeReplay(
   if (!answer) throw new ConversationError("conflict", run.id);
   if (answer.abstained) return answer;
   if (answer.citations.length === 0) throw new ConversationError("forbidden");
-  const current = await agentDeadline(
+  const current = await currentMemoryEvidence(
+    deps,
+    scope,
+    run.evidenceState,
     signal,
-    deps.policies.agent.execution.hydrateTimeoutMs,
-    () =>
-      deps.backend.hydrator.forTenant(scope).hydrate({
-        hits: answer.citations.map((c) => ({
-          id: c.chunkId,
-          score: 0,
-          channels: [],
-        })),
-        principalKeys: principalKeys({
-          userId: scope.userId,
-          roles: scope.roles,
-        }),
-        includeQuarantined: false,
-        snippetChars: 0,
-        textChars: 0,
-      }),
   );
   if (
+    !stampsMatch(run.evidenceState, current) ||
     !answer.citations.every((c) =>
       current.some(
         (chunk) =>
@@ -161,11 +152,24 @@ export async function executeMessage(
   const started = Date.now();
   let accounting: RunAccounting | undefined;
   try {
+    const history = await authorizedHistory(
+      deps,
+      scope,
+      store,
+      run.conversationId,
+      signal,
+    );
+    const memory = rollingMemory(history, deps.policies.agent.conversation);
     const result = await executeReadOnlyRun(deps, scope, {
+      memory: memory.text,
+      startedAtMs: started,
       runId: run.id,
       query: prepared.content,
       signal,
-      onToolEvent,
+      onToolEvent: async (event) => {
+        await store.recordToolEvent(run.id, event);
+        await onToolEvent?.(event);
+      },
       recordStep: async (step) => {
         await store.recordStep(run.id, step);
         await onStep(step);
@@ -173,6 +177,26 @@ export async function executeMessage(
     });
     accounting = { usage: result.usage, reservedUsage: result.machine.usage };
     if (signal?.aborted) throw new Error("cancelled");
+    if (!result.answer.abstained && memory.stamps.length) {
+      const current = await currentMemoryEvidence(
+        deps,
+        scope,
+        memory.stamps,
+        signal,
+      );
+      if (!stampsMatch(memory.stamps, current))
+        throw new ConversationError("forbidden");
+    }
+    const evidenceState = result.answer.abstained
+      ? []
+      : [
+          ...new Map(
+            [...memory.stamps, ...result.evidenceState].map((s) => [
+              s.chunkId,
+              s,
+            ]),
+          ).values(),
+        ];
     await store.complete({
       runId: run.id,
       assistantMessageId: await requestObjectId(
@@ -181,15 +205,16 @@ export async function executeMessage(
         run.id,
       ),
       answer: result.answer,
-      evidenceState: result.evidenceState,
+      evidenceState,
       usage: result.usage,
       reservedUsage: result.machine.usage,
       latencyMs: Math.max(0, Date.now() - started),
+      guardStats: result.guardStats,
     });
     return authorizeReplay(
       deps,
       scope,
-      { ...run, result: result.answer, evidenceState: result.evidenceState },
+      { ...run, result: result.answer, evidenceState },
       signal,
     );
   } catch (error) {
@@ -221,6 +246,9 @@ export function publicRun(run: StoredAgentRun) {
       latencyMs,
     })),
     ...run.usage,
+    latencyMs: run.latencyMs,
+    tools: run.toolEvents,
+    guardStats: run.guardStats,
     degraded: run.result?.degraded ?? [],
     createdAt: run.createdAt,
     errorCode: run.errorCode,

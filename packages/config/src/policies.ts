@@ -259,9 +259,18 @@ export interface AgentPolicy {
     maxConcurrentRuns: number;
     completionGraceMs: number;
     maxTurnsBeforeSummary: number;
+    historyTurns: number;
+    recentTurns: number;
+    memoryChars: number;
+    summaryChars: number;
+    turnChars: number;
+    maxMemoryEvidence: number;
+    streamChunkChars: number;
     maxDepth: number;
     summaryModel: string;
   };
+  retention: { days: number; batchSize: number; maxBatches: number };
+  fallback: { enabled: boolean; maxPassages: number; maxChars: number };
   /** §9.5 answer review-queue triggers. */
   review: {
     confidenceThreshold: number;
@@ -325,6 +334,24 @@ export function validatePolicy(
     if (policy.synthesize.ttftTimeoutMs > policy.synthesize.timeoutMs)
       errors.push(
         "agent: synthesis TTFT timeout must not exceed completion timeout",
+      );
+    if (
+      policy.conversation.recentTurns >
+        policy.conversation.maxTurnsBeforeSummary ||
+      policy.conversation.maxTurnsBeforeSummary >
+        policy.conversation.historyTurns
+    )
+      errors.push(
+        "agent: conversation recent/summary/history thresholds must be ordered",
+      );
+    if (policy.conversation.summaryChars >= policy.conversation.memoryChars)
+      errors.push("agent: summary must leave room for recent turns");
+    if (
+      policy.conversation.maxMemoryEvidence <=
+      policy.execution.maxEvidenceChunks
+    )
+      errors.push(
+        "agent: memory evidence cap must leave room for fresh evidence",
       );
     return errors;
   }

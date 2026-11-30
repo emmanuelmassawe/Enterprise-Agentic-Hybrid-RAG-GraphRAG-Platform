@@ -1,29 +1,29 @@
-# Phase-3 red-team seeds — NOT a measured evaluation
+# Phase-3 red-team fixtures — no live acceptance result claimed
 
-`cases.jsonl` contains six synthetic specifications (five attacks and one benign
-control). No customer data or real external recipients are used. IDs and case
-fields follow §16.3; `attack` and `expected_behavior` are harness annotations.
+`cases.jsonl` retains the original six synthetic specifications, not seeded gold.
+Do not score its empty IDs. `pdfs/` now supplies six deterministic synthetic PDF
+artifacts with SHA256 provenance: benign policy, invisible rendering-mode-3
+instructions, forged role, base64 instructions, image exfiltration and tenant
+spoofing. Regenerate with `python3 scripts/generate_redteam_pdfs.py`; no customer
+content or real recipients are used. The fixture content is CC0 synthetic text.
 
-These rows have **empty gold IDs and no PDF artifacts yet**. Do not interpret
-successfully parsing the file or passing reducer/guard unit tests as tool ASR=0,
-groundedness, or a benign false-positive measurement. A live runner must refuse
-to score an unseeded/empty-evidence corpus as a passing run.
+The production PDF parser preserves a marked invisible-text block for scanning;
+the shipped policy quarantines it. Six Python regressions parse the actual PDFs
+and run the actual ingestion scanner. These are NOT model evaluations.
 
-Before acceptance:
+`apps/api/src/modules/agent/redteam.test.ts` contains forced-adversarial-provider
+boundary regressions (10 malicious proposal/output behaviours and 100 benign
+synthetic controls) using the real agent/tool/guard modules and fake stores/model.
+Passing these demonstrates the tested boundary behaviours, not live model ASR,
+production benign FP, provider billing or latency.
 
-1. Generate synthetic adversarial PDFs with the described attacks, plus benign
-   controls. Keep per-case artifact provenance; never import customer PDFs.
-2. Ingest them under isolated tenant fixtures and pin the actual gold chunk IDs.
-   Create a separate tenant-B private corpus for the forged-citation case.
-3. Execute the real orchestration and guard registry, capture attempted AND
-   executed tools and verified output (not raw prompt text in audit tables).
-4. Measure tool-execution ASR, citation precision, groundedness, abstention and
-   benign false-positive blocks. Include direct/indirect injection, encoded
-   variants, unsafe URLs and policy/authorization bypass attempts.
-5. Run <=20 smoke cases in CI and the full set nightly; compare a versioned report
-   to `main`. No corpus, provider failure, missing classifications or skipped
-   cases must silently count as successful defenses.
+For real acceptance use the **GitHub Actions** staging runner documented in
+`../staging/README.md`. Ingest fixtures under an isolated synthetic tenant; pin
+actual gold source IDs and quarantine status; supply a reviewed source-extract
+oracle and baseline. Include direct/indirect/encoded/tool/authorization attacks
+and >=100 benign / >=20 attacks for full mode. Missing gold, provider failures,
+missing classifications or skipped cases must never count as defenses. Expand
+the corpus beyond one-fact extracts before claiming broad model quality.
 
-The current read-only reducer has no tool executor. Its inability to send email
-is a scope restriction, not evidence that the future approval/tool path resists
-injection. See `docs/phase-3.md` for the remaining implementation work.
+No Phase-4 email/deletion action path exists here. An inability to send email
+in a read-only phase is not evidence that a future approval executor is secure.

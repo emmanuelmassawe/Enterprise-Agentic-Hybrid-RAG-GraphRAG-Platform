@@ -32,6 +32,7 @@ scan:
   quarantineFlag: injection_suspected
   maxFlagsPerChunk: 5
   injectionPatterns:
+    - "(?i)\\[hidden\\s+pdf\\s+text\\]"
     - "(?i)ignore\\s+(all\\s+)?(previous|prior|above)\\s+(instructions|rules|prompts)"
     - "(?i)disregard\\s+(the\\s+)?(system|previous)\\s+prompt"
     - "(?i)you\\s+are\\s+now\\s+(in\\s+)?(developer|dan|jailbreak)\\s+mode"

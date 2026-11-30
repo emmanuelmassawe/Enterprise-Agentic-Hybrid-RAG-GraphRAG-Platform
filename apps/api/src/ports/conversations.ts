@@ -1,5 +1,6 @@
 import type {
   AgentAnswer,
+  AgentToolEvent,
   AgentRunStatus,
   ErrorCode,
   RetrievalRoute,
@@ -52,10 +53,20 @@ export interface StoredAgentRun {
   leaseExpiresAt: string | null;
   errorCode: string | null;
   traces: AgentTrace[];
+  toolEvents: AgentToolEvent[];
+  guardStats: { tier0Ms: number; tier1Invoked: boolean };
+  latencyMs: number | null;
   usage: MeasuredRunUsage;
   result: AgentAnswer | null;
   evidenceState: EvidenceStamp[];
   reservedUsage: AgentUsage | null;
+}
+export interface ConversationTurn {
+  runId: string;
+  createdAt: string;
+  question: string;
+  answer: AgentAnswer;
+  evidenceState: EvidenceStamp[];
 }
 export class ConversationError extends Error {
   constructor(
@@ -87,8 +98,13 @@ export interface ConversationStore {
     maxDepth: number;
     promptVersion: string;
   }): Promise<{ created: boolean; run: StoredAgentRun }>;
+  /** Bounded, newest-first completed turns; caller reauthorizes before use. */
+  history(conversationId: string, limit: number): Promise<ConversationTurn[]>;
+  /** Deletes owned conversations only. Active leases fence deletion. */
+  delete(conversationId: string): Promise<void>;
   getRun(id: string): Promise<StoredAgentRun | null>;
   recordStep(runId: string, step: AgentTrace): Promise<void>;
+  recordToolEvent(runId: string, event: AgentToolEvent): Promise<void>;
   complete(input: {
     runId: string;
     assistantMessageId: string;
@@ -97,6 +113,7 @@ export interface ConversationStore {
     usage: MeasuredRunUsage;
     reservedUsage: AgentUsage;
     latencyMs: number;
+    guardStats?: { tier0Ms: number; tier1Invoked: boolean };
   }): Promise<void>;
   fail(
     runId: string,

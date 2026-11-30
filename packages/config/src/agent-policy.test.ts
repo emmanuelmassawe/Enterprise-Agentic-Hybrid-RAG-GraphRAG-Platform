@@ -62,4 +62,28 @@ describe("agent policy", () => {
     doc.synthesize.ttftTimeoutMs = doc.synthesize.timeoutMs + 1;
     expect(validatePolicy("agent", doc, schema)).toHaveLength(2);
   });
+  it.each(["order", "chars", "evidence"])(
+    "rejects invalid memory cross-field %s",
+    (mode) => {
+      const doc = structuredClone(policy);
+      if (mode === "order")
+        doc.conversation.recentTurns =
+          doc.conversation.maxTurnsBeforeSummary + 1;
+      if (mode === "chars")
+        doc.conversation.summaryChars = doc.conversation.memoryChars;
+      if (mode === "evidence")
+        doc.conversation.maxMemoryEvidence = doc.execution.maxEvidenceChunks;
+      expect(validatePolicy("agent", doc, schema).length).toBeGreaterThan(0);
+    },
+  );
+  it("rejects retention, stream and fallback budgets outside the schema", () => {
+    const doc = structuredClone(policy);
+    doc.retention.days = 0;
+    doc.retention.maxBatches = 101;
+    doc.conversation.streamChunkChars = 0;
+    doc.fallback.maxPassages = 100;
+    expect(validatePolicy("agent", doc, schema).length).toBeGreaterThanOrEqual(
+      1,
+    );
+  });
 });

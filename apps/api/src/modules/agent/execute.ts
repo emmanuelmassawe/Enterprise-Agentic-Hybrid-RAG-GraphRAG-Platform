@@ -18,6 +18,8 @@ export function executeReadOnlyRun(
   params: {
     runId: string;
     query: string;
+    memory?: string;
+    startedAtMs?: number;
     recordStep: (step: AgentTrace) => Promise<void>;
     signal?: AbortSignal;
     onToolEvent?: (event: AgentToolEvent) => Promise<void>;
@@ -54,6 +56,10 @@ export function executeReadOnlyRun(
       signal: params.signal,
       now: params.now,
     },
-    { query: params.query },
+    {
+      query: params.query,
+      memory: params.memory,
+      startedAtMs: params.startedAtMs,
+    },
   );
 }
