@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SearchRequest } from "@platform/contracts";
 import type { RetrievalPolicy } from "@platform/config";
 import { createTestDeps, type TestDeps } from "../../testing/deps.js";
@@ -95,9 +95,12 @@ function rerankEvents(world: FakeWorld) {
 }
 
 /** A graph leg that never answers — the only way to test a hard timeout. */
-function hangingGraph(): GraphIndex {
+function hangingGraph(onRetrieve: () => void): GraphIndex {
   return {
-    retrieve: () => new Promise<GraphRetrievalResult>(() => {}),
+    retrieve: () => {
+      onRetrieve();
+      return new Promise<GraphRetrievalResult>(() => {});
+    },
   };
 }
 
@@ -556,22 +559,57 @@ describe("search graph channel (§8.1)", () => {
     expect(result.hits.every((h) => !h.channels.includes("graph"))).toBe(true);
   });
 
-  it("drops the graph channel when it exceeds the 400 ms budget", async () => {
-    const world = seedWorld();
-    const test = createTestDeps({ world });
-    const scope = scopeFor();
-    const { deps } = depsFor(world, test, {
-      entityLinker: new FakeEntityLinker(scope),
-      graph: hangingGraph(),
-      policy: policyWith(test.policies.retrieval, { timeouts: { graphMs: 5 } }),
-    });
+  it.each([false, true])(
+    "drops the graph channel at its budget (breaker=%s)",
+    async (withBreaker) => {
+      // Native timers and Date.now need not agree at millisecond boundaries on
+      // loaded CI runners. Control both clocks instead of weakening the elapsed
+      // time assertion or treating this unit test as a production latency gate.
+      vi.useFakeTimers();
+      try {
+        const world = seedWorld();
+        const test = createTestDeps({ world });
+        const scope = scopeFor();
+        const budget = test.policies.retrieval.timeouts.graphMs;
+        let markStarted!: () => void;
+        const graphStarted = new Promise<void>((resolve) => {
+          markStarted = resolve;
+        });
+        const { deps } = depsFor(world, test, {
+          graph: hangingGraph(markStarted),
+          entityLinker: new FakeEntityLinker(scope),
+          graphBreaker: withBreaker ? test.graphBreaker : undefined,
+          now: () => Date.now(),
+        });
+        let settled = false;
+        const pending = search(
+          deps,
+          scope,
+          request({ route: "relational" }),
+        ).then((result) => {
+          settled = true;
+          return result;
+        });
+        // Async cache hashing/embedding must finish before we advance the clock;
+        // otherwise unrelated timers could expire before this channel starts.
+        await graphStarted;
+        await vi.advanceTimersByTimeAsync(budget - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        const result = await pending;
 
-    const result = await search(deps, scope, request({ route: "relational" }));
-
-    expect(result.degraded).toContain("graph");
-    expect(result.hits.length).toBeGreaterThan(0);
-    expect(result.timings.graphMs).toBeGreaterThanOrEqual(5);
-  });
+        expect(result.degraded).toContain("graph");
+        expect(result.hits.length).toBeGreaterThan(0);
+        expect(
+          result.hits.every((hit) => !hit.channels.includes("graph")),
+        ).toBe(true);
+        expect(result.timings.graphMs).toBe(budget);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("survives a graph leg that rejects synchronously (allSettled, §8.1)", async () => {
     const world = seedWorld();
