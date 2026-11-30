@@ -500,7 +500,13 @@ describe("Direct PostgreSQL conversation lifecycle and concurrency SQL", () => {
       "update agent_runs set created_at = clock_timestamp() - interval '40 days', lease_expires_at = clock_timestamp() + interval '1 hour' where id = $1",
       [active.id],
     );
-    const expired = admission(liveConversation);
+    const expiringConversation = randomUUID();
+    await first.create({
+      id: expiringConversation,
+      title: null,
+      requestSha256: "f".repeat(64),
+    });
+    const expired = admission(expiringConversation);
     await first.begin({ ...expired, maxConcurrentRuns: 2 });
     await owner.query(
       "update agent_runs set lease_expires_at = clock_timestamp() - interval '1 second' where id = $1",
