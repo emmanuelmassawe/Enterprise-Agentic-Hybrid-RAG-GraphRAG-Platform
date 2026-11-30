@@ -67,6 +67,15 @@ policies-as-data, Vercel stub with locked CSP. Later phases build ingestion,
 hybrid retrieval, reranking, GraphRAG, the agent, HITL console, and cost
 governance — each gated on its acceptance criteria plus green CI.
 
+## Staging deployment
+
+- [Cloudflare Workers staging guide (Kiswahili)](docs/cloudflare-staging.md):
+  `workers.dev`, required resources/secrets, current config blockers and
+  GitHub Actions deployment order. The checked-in Wrangler configs still need
+  staging-specific values; the eval workflows do not deploy the app.
+- [Phase-3 acceptance setup](evals/staging/README.md): run only after deployment,
+  identity provisioning and synthetic corpus seeding.
+
 ## Security notes
 
 - Secrets live in `.env` (never committed; `.env.example` documents names).
