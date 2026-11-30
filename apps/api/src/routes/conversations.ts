@@ -116,6 +116,11 @@ export function conversationsRouter(deps: ApiDeps): ApiApp {
               data: { state: step.state, runId: prepared.run.id },
             }),
           signal,
+          (event) =>
+            emit({
+              event: event.phase === "started" ? "tool_call" : "tool_result",
+              data: event,
+            }),
         );
         if (answer.degraded.length)
           await emit({ event: "degraded", data: { steps: answer.degraded } });

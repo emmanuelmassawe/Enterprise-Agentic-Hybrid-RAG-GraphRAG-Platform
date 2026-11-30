@@ -73,6 +73,30 @@ describe("agent retrieval budgeting and accounting", () => {
     await h.meter.flush({ runId: RUN });
     expect(h.world.published).toHaveLength(1);
   });
+  it("does not construct graph adapters when application plan policy disables them", async () => {
+    const h = harness();
+    let constructions = 0;
+    const forbidden = () => {
+      constructions++;
+      throw Error("graph plan bypass");
+    };
+    h.deps.backend.graph = { forTenant: forbidden };
+    h.deps.backend.entities = { forTenant: forbidden };
+    const adapter = createAgentRetrieval(h.deps, scopeFor(), RUN, h.meter);
+    const result = await adapter.retrieve({
+      query: "refund",
+      route: "relational",
+      allowGraph: false,
+      signal: new AbortController().signal,
+      reserve: (e) => {
+        h.reservations.push(e);
+      },
+    });
+    await adapter.settlePaidCalls();
+    expect(constructions).toBe(0);
+    expect(result.degraded).toContain("graph");
+    expect(result.chunks.length).toBeGreaterThan(0);
+  });
   it("does not let search degradation swallow a budget denial", async () => {
     const h = harness();
     await expect(

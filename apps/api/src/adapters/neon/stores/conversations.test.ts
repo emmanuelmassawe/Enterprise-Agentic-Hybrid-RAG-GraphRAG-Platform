@@ -7,6 +7,7 @@ import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import pg from "pg";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createNeonToolAuditFactory } from "./tool-audit.js";
 import { createNeonConversationStoreFactory } from "./conversations.js";
 import type { Database } from "../schema.js";
 import type { ConversationStore, TenantScope } from "../../../ports/index.js";
@@ -272,6 +273,50 @@ describe("Neon conversation SQL on embedded PostgreSQL", () => {
     await expect(store.complete(completion)).rejects.toMatchObject({
       code: "conflict",
     });
+  });
+  it("persists strict metadata-only tool audit with tenant RLS and append-only grants", async () => {
+    const audit = createNeonToolAuditFactory(db).forTenant(scope);
+    const event = {
+      callIndex: 0,
+      tool: "get_chunks" as const,
+      phase: "started" as const,
+      tier: "T0" as const,
+      reason: "ok" as const,
+      resultCount: 0,
+    };
+    await audit.record(RUN, event);
+    await expect(
+      audit.record(RUN, {
+        ...event,
+        arguments: "private payload",
+      } as typeof event),
+    ).rejects.toBeDefined();
+    await db.transaction().execute(async (tx) => {
+      await sql`select set_config('app.tenant_id', ${A}, true)`.execute(tx);
+      const rows = await sql<{
+        meta: unknown;
+        actor: string;
+      }>`select meta, actor from audit_log where target_id = ${RUN}`.execute(
+        tx,
+      );
+      expect(rows.rows).toEqual([{ meta: event, actor: scope.userId }]);
+    });
+    await db.transaction().execute(async (tx) => {
+      await sql`select set_config('app.tenant_id', ${B}, true)`.execute(tx);
+      expect(
+        (
+          await sql`select meta from audit_log where target_id = ${RUN}`.execute(
+            tx,
+          )
+        ).rows,
+      ).toEqual([]);
+    });
+    await expect(
+      db.transaction().execute(async (tx) => {
+        await sql`select set_config('app.tenant_id', ${A}, true)`.execute(tx);
+        await sql`delete from audit_log where target_id = ${RUN}`.execute(tx);
+      }),
+    ).rejects.toMatchObject({ code: "42501" });
   });
   it("rolls back the terminal update if assistant-message insertion fails", async () => {
     await store.create({

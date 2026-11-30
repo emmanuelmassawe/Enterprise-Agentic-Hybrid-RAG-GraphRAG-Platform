@@ -199,6 +199,20 @@ describe("conversation and run routes", () => {
     });
     expect(wire.some((e) => e.event === "token")).toBe(false);
     expect(wire.some((e) => e.event === "error")).toBe(false);
+    const toolEvents = wire.filter(
+      (e) => e.event === "tool_call" || e.event === "tool_result",
+    );
+    expect(toolEvents.map((e) => e.event)).toEqual([
+      "tool_call",
+      "tool_result",
+    ]);
+    expect(toolEvents[0]?.data).toMatchObject({
+      tool: "search_knowledge",
+      phase: "started",
+      tier: "T0",
+    });
+    expect(JSON.stringify(toolEvents)).not.toContain("refund policy");
+    expect(JSON.stringify(toolEvents)).not.toContain("Refunds are allowed");
     const row = h.world.runs.get(runId)!.row;
     expect(row.status).toBe("done");
     expect(row.traces.length).toBeGreaterThan(0);
@@ -238,6 +252,9 @@ describe("conversation and run routes", () => {
     expect(events(await second.text()).at(-1)).toEqual(initial);
     expect(h.world.calls.llm).toBe(calls);
     expect(h.world.calls.embed).toBe(embeddingCalls);
+    expect(
+      h.world.audit.filter((a) => a.action.startsWith("agent.tool.")),
+    ).toHaveLength(2);
     expect(h.world.messages).toHaveLength(2);
     expect(
       (

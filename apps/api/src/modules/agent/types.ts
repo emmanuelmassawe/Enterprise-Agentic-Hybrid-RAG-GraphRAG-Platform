@@ -1,3 +1,4 @@
+import type { AgentTools } from "./tools.js";
 import type { AgentPolicy } from "@platform/config";
 import type {
   Citation,
@@ -28,6 +29,9 @@ export interface AgentRetrieval {
   /** All paid subcalls MUST reserve before I/O. No invisible retries. */
   retrieve(params: {
     query: string;
+    filters?: { documentIds: string[] };
+    /** Set by application plan policy, never from model arguments. */
+    allowGraph?: boolean;
     route: RetrievalRoute;
     signal: AbortSignal;
     reserve: (estimate: StepEstimate) => void;
@@ -46,6 +50,7 @@ export interface ReadOnlyAgentDeps {
   prices: PriceBook;
   meter: RequestMeter;
   retrieval: AgentRetrieval;
+  tools: AgentTools;
   safety: {
     policies: readonly GuardPolicy[];
     guards: readonly Guard[];

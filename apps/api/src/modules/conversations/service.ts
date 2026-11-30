@@ -1,4 +1,8 @@
-import { AgentRunSchema, type AgentAnswer } from "@platform/contracts";
+import {
+  AgentRunSchema,
+  type AgentToolEvent,
+  type AgentAnswer,
+} from "@platform/contracts";
 import { principalKeys, sha256Hex } from "@platform/core";
 import type { ApiDeps } from "../../deps.js";
 import {
@@ -34,13 +38,11 @@ export async function createConversation(
   key?: string,
 ) {
   const input = { title: title ?? null };
-  const row = await deps.backend.conversations
-    .forTenant(scope)
-    .create({
-      id: await requestObjectId(scope, "conversation", key),
-      title: input.title,
-      requestSha256: await sha256Hex(JSON.stringify(input)),
-    });
+  const row = await deps.backend.conversations.forTenant(scope).create({
+    id: await requestObjectId(scope, "conversation", key),
+    title: input.title,
+    requestSha256: await sha256Hex(JSON.stringify(input)),
+  });
   return { id: row.id, title: row.title, createdAt: row.createdAt };
 }
 export interface PreparedMessage {
@@ -110,22 +112,20 @@ export async function authorizeReplay(
     signal,
     deps.policies.agent.execution.hydrateTimeoutMs,
     () =>
-      deps.backend.hydrator
-        .forTenant(scope)
-        .hydrate({
-          hits: answer.citations.map((c) => ({
-            id: c.chunkId,
-            score: 0,
-            channels: [],
-          })),
-          principalKeys: principalKeys({
-            userId: scope.userId,
-            roles: scope.roles,
-          }),
-          includeQuarantined: false,
-          snippetChars: 0,
-          textChars: 0,
+      deps.backend.hydrator.forTenant(scope).hydrate({
+        hits: answer.citations.map((c) => ({
+          id: c.chunkId,
+          score: 0,
+          channels: [],
+        })),
+        principalKeys: principalKeys({
+          userId: scope.userId,
+          roles: scope.roles,
         }),
+        includeQuarantined: false,
+        snippetChars: 0,
+        textChars: 0,
+      }),
   );
   if (
     !answer.citations.every((c) =>
@@ -153,6 +153,7 @@ export async function executeMessage(
   prepared: PreparedMessage,
   onStep: (step: AgentTrace) => Promise<void>,
   signal?: AbortSignal,
+  onToolEvent?: (event: AgentToolEvent) => Promise<void>,
 ): Promise<AgentAnswer> {
   if (!prepared.created)
     return authorizeReplay(deps, scope, prepared.run, signal);
@@ -164,6 +165,7 @@ export async function executeMessage(
       runId: run.id,
       query: prepared.content,
       signal,
+      onToolEvent,
       recordStep: async (step) => {
         await store.recordStep(run.id, step);
         await onStep(step);

@@ -93,6 +93,21 @@ export function createAgentSafety(
         patterns: injection,
         redact: false,
       }),
+      {
+        id: "tool-policy-check",
+        stage: "tool",
+        tier: 0,
+        async run(ctx) {
+          return {
+            verdict: ctx.metadata.toolAuthorized === true ? "allow" : "block",
+            reasons:
+              ctx.metadata.toolAuthorized === true
+                ? []
+                : ["tool_not_authorized"],
+            latencyMs: 0,
+          };
+        },
+      },
       citationGuard,
       outputPii,
       {

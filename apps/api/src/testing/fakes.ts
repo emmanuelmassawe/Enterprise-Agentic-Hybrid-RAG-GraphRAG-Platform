@@ -1,3 +1,4 @@
+import { AgentToolEventSchema } from "@platform/contracts";
 import {
   FakeConversationStore,
   type FakeConversation,
@@ -215,9 +216,7 @@ class FakeDocumentStore implements DocumentStore {
     };
   }
 
-  async get(
-    documentId: string,
-  ): Promise<{
+  async get(documentId: string): Promise<{
     document: DocumentRow;
     version: DocumentVersionRow | null;
   } | null> {
@@ -706,6 +705,7 @@ class FakeHealth implements HealthStore {
 export class FakeBackend implements Backend {
   readonly world: FakeWorld;
   readonly conversations: Backend["conversations"];
+  readonly toolAudit: Backend["toolAudit"];
   readonly documents: Backend["documents"];
   readonly jobs: Backend["jobs"];
   readonly usage: Backend["usage"];
@@ -735,6 +735,20 @@ export class FakeBackend implements Backend {
     } = {},
   ) {
     this.world = world;
+    this.toolAudit = {
+      forTenant: (scope) => ({
+        record: async (runId, event) => {
+          world.audit.push({
+            tenantId: scope.tenantId,
+            actor: scope.userId,
+            action: `agent.tool.${event.phase}`,
+            targetType: "agent_run",
+            targetId: runId,
+            meta: AgentToolEventSchema.parse(event),
+          });
+        },
+      }),
+    };
     this.conversations = {
       forTenant: (scope) => new FakeConversationStore(world, scope),
     };
@@ -793,9 +807,7 @@ export class FakeObjectStore implements ObjectStore {
     };
   }
 
-  async head(
-    key: string,
-  ): Promise<{
+  async head(key: string): Promise<{
     exists: boolean;
     sizeBytes: number;
     etag: string | null;

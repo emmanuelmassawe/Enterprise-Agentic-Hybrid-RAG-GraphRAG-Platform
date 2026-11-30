@@ -1,3 +1,4 @@
+import { ReadOnlyToolCallSchema, AgentToolEventSchema } from "./tools.js";
 import {
   AgentRunSchema,
   AgentStreamEventSchema,
@@ -302,7 +303,7 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           summary:
             "Persist a user turn and execute a buffered read-only agent run",
           description:
-            "Requires documents:read and conversation ownership (admins cannot bypass ownership). SSE emits status, citations, optional degraded, then done or error. No provisional token events are emitted. Each data field is JSON for the named event; see x-event-schema for the discriminated envelope. Answer content is released only after verification, metering and atomic final persistence. Replays reauthorize current evidence ACLs, content hashes and versions. Last-Event-ID resume is not supported: retry the POST with the original Idempotency-Key and body. Running/failed/expired keyed runs return 409, never restart; a new attempt needs a new key. Without a key, each request is a new run. Previous turns are persisted but are not yet model context.",
+            "Requires documents:read and conversation ownership (admins cannot bypass ownership). SSE emits status, summary-only tool_call/tool_result events, citations, optional degraded, then done or error. Tool events contain no arguments or raw results. The router may propose one initial read-only catalog tool; later bounded rewrites use search_knowledge. Escalated or non-T0 calls fail closed; no approval-resume or side effects are available. No provisional token events are emitted. Each data field is JSON for the named event; see x-event-schema for the discriminated envelope. Answer content is released only after verification, metering and atomic final persistence. Replays reauthorize current evidence ACLs, content hashes and versions. Last-Event-ID resume is not supported: retry the POST with the original Idempotency-Key and body. Running/failed/expired keyed runs return 409, never restart; a new attempt needs a new key. Without a key, each request is a new run. Previous turns are persisted but are not yet model context.",
           security: [{ bearerAuth: [] }],
           parameters: [
             {
@@ -443,6 +444,10 @@ export function buildOpenApiDocument(): Record<string, unknown> {
       },
     },
     components: {
+      schemas: {
+        ReadOnlyToolCall: zodToJsonSchema(ReadOnlyToolCallSchema as never),
+        AgentToolEvent: zodToJsonSchema(AgentToolEventSchema as never),
+      },
       securitySchemes: {
         bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
       },

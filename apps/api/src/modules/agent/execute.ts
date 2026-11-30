@@ -1,3 +1,5 @@
+import type { AgentToolEvent } from "@platform/contracts";
+import { createAgentTools } from "./tools.js";
 import { hasPermission } from "../../auth/permissions.js";
 import type { ApiDeps } from "../../deps.js";
 import type { TenantScope } from "../../ports/index.js";
@@ -18,6 +20,7 @@ export function executeReadOnlyRun(
     query: string;
     recordStep: (step: AgentTrace) => Promise<void>;
     signal?: AbortSignal;
+    onToolEvent?: (event: AgentToolEvent) => Promise<void>;
     now?: () => number;
     /** Injected for deterministic tests; production samples once per run. */
     sample?: number;
@@ -29,6 +32,7 @@ export function executeReadOnlyRun(
   const bytes = new Uint32Array(1);
   const sample =
     params.sample ?? (crypto.getRandomValues(bytes)[0] ?? 0) / 4294967296;
+  const retrieval = createAgentRetrieval(deps, scope, params.runId, meter);
   return runReadOnlyAgent(
     {
       scope,
@@ -37,7 +41,14 @@ export function executeReadOnlyRun(
       llm: deps.llm,
       prices: deps.prices,
       meter,
-      retrieval: createAgentRetrieval(deps, scope, params.runId, meter),
+      retrieval,
+      tools: createAgentTools(
+        deps,
+        scope,
+        params.runId,
+        retrieval,
+        params.onToolEvent,
+      ),
       safety: createAgentSafety(deps.policies, sample),
       recordStep: params.recordStep,
       signal: params.signal,

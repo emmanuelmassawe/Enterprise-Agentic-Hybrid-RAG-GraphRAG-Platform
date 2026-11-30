@@ -46,6 +46,7 @@ const RouteSchema = z
   .object({
     route: z.enum(RETRIEVAL_ROUTES),
     confidence: z.number().finite().min(0).max(1),
+    tool: z.unknown().optional(),
   })
   .strict();
 const GradeSchema = z.object({ sufficient: z.boolean() }).strict();
@@ -168,6 +169,7 @@ export async function runReadOnlyAgent(
   let chunks: HydratedChunk[] = [];
   let evidenceState: EvidenceStamp[] = [];
   let calibratedScore: number | undefined;
+  let plannedTool: unknown;
   let outputCitations: Citation[] = [];
   let flagged = false;
   let closing = false;
@@ -219,7 +221,11 @@ export async function runReadOnlyAgent(
     throw new AgentStoppedError();
   }
 
-  async function safety(stage: GuardStage, text: string): Promise<string> {
+  async function safety(
+    stage: GuardStage,
+    text: string,
+    toolAuthorized = false,
+  ): Promise<string> {
     const selected = deps.safety.selectedExpensiveIds(stage, flagged);
     // Expensive guards are implemented here, not opaque external callbacks, so
     // every classifier uses the same budget reservation and metered no-retry port.
@@ -253,6 +259,7 @@ export async function runReadOnlyAgent(
           text,
           metadata: Object.freeze({
             runId: deps.runId,
+            toolAuthorized,
             flagged,
             citations: outputCitations,
             evidence: chunks.map(citationForChunk),
@@ -445,6 +452,7 @@ export async function runReadOnlyAgent(
       ["input", "input-injection-heuristics"],
       ["input", "input-pii-secrets"],
       ["retrieval", "retrieval-quarantine"],
+      ["tool", "tool-policy-check"],
       ["output", "output-citation-validator"],
       ["output", "output-canary-leak"],
       ["output", "output-pii-leak-scan"],
@@ -473,13 +481,15 @@ export async function runReadOnlyAgent(
             let route: RetrievalRoute = policy.router.uncertainRoute;
             try {
               const result = await ask(
-                'Classify as {"route":"chitchat|lookup|relational|global","confidence":0..1}.',
+                'Classify as {"route":"chitchat|lookup|relational|global","confidence":0..1,"tool"?:{"name":"...","arguments":{...}}}. Optionally propose ONE read-only tool: search_knowledge(query, filters?:{documentIds:[uuid]}); graph_explore(entities:[uuid], hops:1..4); get_chunks(ids:[uuid]); list_documents(limit:1..20). Never invent IDs or include tenant/user IDs, tiers, URLs, raw SQL/Cypher or side effects. Omit tool to use normal search.',
                 RouteSchema,
                 policy.router.model,
                 policy.router.timeoutMs,
               );
-              if (result.confidence >= policy.router.minConfidence)
+              if (result.confidence >= policy.router.minConfidence) {
                 route = result.route;
+                plannedTool = result.tool;
+              }
             } catch {
               if (!machine.pending) throw new AgentStoppedError();
               // §8.7: router failure/uncertainty falls back to lookup, not an
@@ -489,16 +499,33 @@ export async function runReadOnlyAgent(
             break;
           }
           case "retrieve": {
+            const call = plannedTool ?? {
+              name: "search_knowledge",
+              arguments: { query },
+            };
+            plannedTool = undefined; // subsequent bounded rewrites use ordinary search
             const retrieved = await deadline(
               policy.execution.retrievalTimeoutMs,
               (signal) =>
-                deps.retrieval.retrieve({
-                  query,
-                  route: machine.route,
+                deps.tools.execute(call, {
                   signal,
+                  route: machine.route,
+                  flagged,
+                  hasRisk: () => flagged,
                   reserve,
+                  check: async (text) => {
+                    const checked = await safety("tool", text, true);
+                    // Reuse input scans for model-selected query/argument strings.
+                    // Do not silently dispatch redacted/rewritten arguments.
+                    const scanned = checked
+                      ? await safety("input", checked)
+                      : checked;
+                    return scanned;
+                  },
                 }),
             );
+            // Listing metadata is deliberately not promoted to model evidence.
+            // The reducer abstains when a tool supplies no authorized chunks.
             for (const step of retrieved.degraded)
               machine = degradeAgent(machine, step);
             calibratedScore = retrieved.calibratedScore;

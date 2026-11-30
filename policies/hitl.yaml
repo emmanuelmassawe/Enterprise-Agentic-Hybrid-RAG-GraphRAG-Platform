@@ -29,3 +29,10 @@ escalation:
   externalDomain: true
   bulkThreshold: 10
   lowConfidence: true
+
+# Explicit mappings are controlled by application policy, never model arguments.
+readOnlyTools:
+  search_knowledge: T0
+  graph_explore: T0
+  get_chunks: T0
+  list_documents: T0

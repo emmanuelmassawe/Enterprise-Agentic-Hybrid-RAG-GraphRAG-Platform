@@ -39,6 +39,10 @@ export interface HitlTierPolicy {
 }
 
 export interface HitlPolicy {
+  readOnlyTools: Record<
+    "search_knowledge" | "graph_explore" | "get_chunks" | "list_documents",
+    "T0" | "T1" | "T2" | "T3"
+  >;
   version: number;
   tiers: HitlTierPolicy[];
   escalation: {

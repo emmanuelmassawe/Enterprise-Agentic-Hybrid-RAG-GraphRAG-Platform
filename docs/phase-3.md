@@ -107,9 +107,11 @@ features are unfinished**.
 - Router and query embedding currently run sequentially. Streaming/TTFT latency
   has not been implemented or measured; do not claim the p95 TTFT SLO from these
   buffered tests. Chitchat without evidence currently abstains conservatively.
-- No model-driven tool dispatcher or four read-only tool schemas/executors yet.
-  Search/graph are reached through the fixed retrieval pipeline. There is **no**
-  side-effect tool execution or approval path in this slice.
+- The router can now propose one initial read-only catalog tool, with the
+  original fixed search path as default. This is not an arbitrary multi-tool
+  planning loop: later bounded rewrites use `search_knowledge`. A list-only call
+  produces metadata, not citable chunks, so it currently ends in abstention.
+  There is **no** side-effect execution or approval/resume path in this slice.
 - Sampled safety calls plus risk-triggered calls can exceed the <=10% Tier-1
   target during an attack. Instrument/measure invocation rates and decide the
   abuse/rate/concurrency policy before production; never turn off a required
@@ -170,8 +172,8 @@ of multi-connection advisory-lock race behavior. Live PostgreSQL and Neon result
 are recorded separately below; they do not change the scope of these embedded tests.
 
 Full-repository gates pass: `pnpm lint`, `pnpm typecheck`, `pnpm build` and
-`pnpm test` (**445 tests**: API 233, core 128, guardrails 26, auth 19,
-config 15, contracts 9, gateway 9, observability 3, web 3). Policy validation,
+`pnpm test` (**475 tests**: API 259, core 128, guardrails 26, auth 19,
+config 15, contracts 13, gateway 9, observability 3, web 3). Policy validation,
 Worker policy-bundle drift, generated OpenAPI drift and `git diff --check` pass.
 No live R2/Gemini/Cloudflare/Neo4j evaluation was performed in these offline
 checks. Passing fake-model checks is not a red-team ASR report. Model selections, cost caps and review thresholds
@@ -202,5 +204,54 @@ graph request to start before advancing time, asserts it is still pending just
 before the configured deadline, and verifies exact-budget fallback at the
 deadline. Both circuit-breaker and no-breaker paths are covered, including timer
 cleanup. No production timeout or timing metric is changed, and no assertion is
-relaxed. A new green CI run is required to close this follow-up; the historical
-failed run must not be presented as green.
+relaxed. The follow-up subsequently passed
+[PR CI run 46363944253](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46363944253)
+and, after merge,
+[main CI run 46364473710](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46364473710).
+Those runs validate the earlier timeout fix, not this new tool boundary; its
+local gates and limitations are described below.
+
+## Read-only tool boundary (current implementation)
+
+- `packages/contracts/src/tools.ts` defines strict Zod argument schemas for
+  `search_knowledge`, `graph_explore`, `get_chunks` and `list_documents`, plus
+  metadata-only `tool_call`/`tool_result` SSE/audit payloads. Unknown names,
+  tenant/user/tier overrides, raw SQL/Cypher fields, arbitrary identifier strings,
+  quarantine overrides and out-of-bounds batches/hops are rejected before reads.
+- The router may propose **one** initial catalog call in its existing budgeted
+  JSON response. A missing proposal uses normal search; low-confidence routing
+  discards the proposal. The fixed state machine remains authoritative; each
+  retrieval round consumes its usual step/round and every dispatched tool reserves
+  `toolCalls:1` before I/O. Paid search subcalls still reserve and meter separately.
+  Prompt version is `readonly-v2-tools`; no additional unmetered model call is added.
+- `policies/hitl.yaml` now maps these four tools explicitly to tiers and is bundled
+  into the Worker. All four require `documents:read`. Only configured T0 with a
+  unique no-approval tier policy may execute. Guard/injection flags escalate to
+  T1 and are refused pending Phase-4 machinery; missing/duplicate tier definitions,
+  permissions or exhausted budgets fail closed. Arguments are guarded, and newly
+  raised risk is rechecked before backend dispatch. Graph calls also require a
+  graph-enabled plan and honor hop/timeout/breaker limits. Search cannot bypass
+  that plan gate by selecting a graph-weighted route.
+- `search_knowledge` reuses the metered hybrid pipeline with document filters;
+  `get_chunks` and graph results go through tenant/principal/current-activity/
+  quarantine-filtered Neon hydration. Graph calls use closed templates only.
+  Chunk count/text and total context are capped, retrieval guards still run, and
+  normal final citation/version/hash/ACL verification is unchanged.
+- `list_documents` obtains ACL-filtered metadata, removes non-searchable/deleted
+  documents and bounds titles/count. Metadata is **not** citation evidence and is
+  not promoted into synthesis context; conversational follow-up planning remains
+  outstanding. Authorized list metadata may be used by a later application path,
+  but SSE currently emits only the count, never titles or storage keys.
+- New `Backend.toolAudit` writes strict intent/result/denial/failure summaries
+  synchronously to the existing append-only `audit_log`, with tenant/actor/run
+  derived from trusted application context. No migration is needed. It records
+  neither arguments, chunk IDs/text, document titles nor provider/SQL exceptions.
+  Intent-audit failure prevents the read, result-audit failure prevents release,
+  and events are emitted only after the corresponding audit write. Reads cannot
+  be undone, but cancellation/timeout withholds late results.
+- Offline tests cover schema/policy/permission/budget rejection, argument-triggered
+  escalation, ACL/tenant/quarantine/deletion filtering, paid-call reservation,
+  graph deadline/cancellation, audit failure/append-only RLS and HTTP summary-only
+  events. The successful historical Neon run predates this tool boundary; it is
+  **not** live validation of this new code. No live model/tool evaluation or
+  production deployment was performed for this slice.

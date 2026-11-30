@@ -1,3 +1,4 @@
+import { createNeonToolAuditFactory } from "./stores/tool-audit.js";
 import { createNeonConversationStoreFactory } from "./stores/conversations.js";
 import { Kysely } from "kysely";
 import type {
@@ -53,6 +54,7 @@ export function createNeonBackend(
   return {
     db,
     conversations: createNeonConversationStoreFactory(db),
+    toolAudit: createNeonToolAuditFactory(db),
     documents: createNeonDocumentStoreFactory(db),
     jobs: createNeonIngestionJobStoreFactory(db),
     usage: createNeonUsageStoreFactory(db),

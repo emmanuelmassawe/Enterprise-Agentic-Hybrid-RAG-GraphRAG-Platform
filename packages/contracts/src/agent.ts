@@ -1,3 +1,4 @@
+import { AgentToolEventSchema } from "./tools.js";
 import { z } from "zod";
 import {
   AGENT_RUN_STATUSES,
@@ -82,6 +83,8 @@ export const AgentRunSchema = z.object({
  * answer, or discard it on error. Never render model HTML as trusted markup.
  */
 export const AgentStreamEventSchema = z.discriminatedUnion("event", [
+  z.object({ event: z.literal("tool_call"), data: AgentToolEventSchema }),
+  z.object({ event: z.literal("tool_result"), data: AgentToolEventSchema }),
   z.object({
     event: z.literal("status"),
     data: z.object({
