@@ -119,7 +119,8 @@ features are unfinished**.
   use real orchestration/retrieval/guard logic with fake stores and fake model
   judgements; they do not establish groundedness, tool ASR=0, false-positive
   rates, Tier-0 p95<10ms or p95 TTFT<3s.
-- No live Neon/R2/Gemini/Cloudflare/Neo4j credentials were used. Real corpus and
+- No live R2/Gemini/Cloudflare/Neo4j evaluation was performed. The opt-in Neon
+  SQL workflow has since passed (see the evidence below). Real corpus and
   billing/latency checks, nightly regression reports, retention and Phase-3
   acceptance measurements remain pending. Billing/console/email decisions from
   §22 still apply before Phase 4/production.
@@ -165,22 +166,41 @@ contract, tenant RLS/ownership, atomic admission/completion/rollback, lease fenc
 usage, HTTP idempotency/status/depth/concurrency checks, replay revocation,
 metadata-only reads, request cancellation and safe SSE failure paths. Embedded
 PostgreSQL uses PGlite with pgvector; it is not Neon transport validation or proof
-of multi-connection advisory-lock race behavior. Docker/live PostgreSQL tests in
-`scripts/db-test.sh` still need an appropriate environment.
+of multi-connection advisory-lock race behavior. Live PostgreSQL and Neon results
+are recorded separately below; they do not change the scope of these embedded tests.
 
 Full-repository gates pass: `pnpm lint`, `pnpm typecheck`, `pnpm build` and
-`pnpm test` (**444 tests**: API 232, core 128, guardrails 26, auth 19,
+`pnpm test` (**445 tests**: API 233, core 128, guardrails 26, auth 19,
 config 15, contracts 9, gateway 9, observability 3, web 3). Policy validation,
-Worker policy-bundle drift, generated OpenAPI drift and `git diff --check` pass. No live
-Neon/R2/Gemini/Cloudflare/Neo4j evaluation was performed. Passing fake-model checks
-is not a red-team ASR report. Model selections, cost caps and review thresholds
+Worker policy-bundle drift, generated OpenAPI drift and `git diff --check` pass.
+No live R2/Gemini/Cloudflare/Neo4j evaluation was performed in these offline
+checks. Passing fake-model checks is not a red-team ASR report. Model selections, cost caps and review thresholds
 remain provisional policy, not measured production SLOs.
 
-## Opt-in live Neon gate
+## Live Neon evidence and CI follow-up
 
 The manual `.github/workflows/neon-testing.yml` workflow and protected
 `neon-testing` Environment support testing-only migrations/RLS and six SQL
-multi-connection tests. See [Neon setup and safety](neon-testing.md). The workflow
-is opt-in, uses an environment secret, and has **not been run against live Neon**
-in this session. An offline suite covers confirmation/endpoint/TLS validation and
-log redaction. A successful offline suite is not live database validation.
+multi-connection tests. See [Neon setup and safety](neon-testing.md).
+
+GitHub reports **success**, with the database-check step executed (not skipped),
+for [Neon testing run 46362966047](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46362966047)
+on `main`, commit `2b82afeac7c61759c1ceec158113a7587b49b0b5`. This establishes
+that the live workflow gates passed for that commit: migrations/schema/RLS,
+same-database rerun and six separate-session SQL tests. Raw database diagnostics
+remain withheld by design; no connection string is included in this evidence.
+This is Neon PostgreSQL/TCP validation, not validation of the deployed Worker,
+its Neon adapter transport, model quality, billing or latency SLOs.
+
+The separate [main CI run 46359898626](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46359898626)
+passed Python, Docker database (including filtered ANN) and static gates, but
+failed JS tests. Its check annotation identifies the graph-timeout unit test:
+`expected 4 to be greater than or equal to 5` at `search.test.ts:573`. A real
+5 ms timer and `Date.now()` measurement made this assertion scheduler-sensitive.
+The follow-up test uses virtual timers and a controlled clock, waits for the
+graph request to start before advancing time, asserts it is still pending just
+before the configured deadline, and verifies exact-budget fallback at the
+deadline. Both circuit-breaker and no-breaker paths are covered, including timer
+cleanup. No production timeout or timing metric is changed, and no assertion is
+relaxed. A new green CI run is required to close this follow-up; the historical
+failed run must not be presented as green.

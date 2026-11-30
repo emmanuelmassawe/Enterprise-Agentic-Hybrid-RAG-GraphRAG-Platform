@@ -81,4 +81,6 @@ clients or unrelated workflows using the same database.
   installing `psql`. Never enable `set -x`. Do not use the old shared password.
 
 A green result is evidence only for the gates actually executed on that run and
-commit. Until a live run succeeds, live Neon validation remains **pending**.
+commit. The first successful live run and its scope are recorded in
+[Phase 3 validation evidence](phase-3.md#live-neon-evidence-and-ci-follow-up); it
+does not imply that all other CI gates or Phase 3 acceptance criteria passed.
