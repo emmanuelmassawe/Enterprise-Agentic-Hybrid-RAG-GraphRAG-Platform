@@ -43,11 +43,11 @@ and protected GitHub Environment are essential.
 5. Read the job summary. The three reported gates are:
    - migrations, schema contract and tenant-RLS leakage checks;
    - rerun against the **same** database to check migration/fixture idempotency;
-   - 12 direct-Neon SQL integration tests for separate non-bypass sessions,
+   - 13 direct-Neon SQL integration tests for separate non-bypass sessions,
      concurrent same-key admission, cross-conversation concurrency limits,
      user/tenant ownership, atomic completion/rollback, stale-lease fencing,
      bounded completed history, audited deletion, admission/delete races,
-     tenant-local retention and simultaneous bounded maintenance sweeps.
+     tenant-local retention and simultaneous bounded maintenance sweeps, and failure-degradation metadata.
 
 The job uses a new random application-role password, masks it, and never commits
 it. The application pool connects as `app_user`, not as the owner. Owner access
@@ -90,7 +90,7 @@ does not imply that all other CI gates or Phase 3 acceptance criteria passed.
 
 ## Credential-free lifecycle coverage on every PR
 
-The ordinary database CI job also executes the 12 SQL cases against its disposable
+The ordinary database CI job also executes the 13 SQL cases against its disposable
 PostgreSQL 17 container, as two independent non-bypass `app_user` sessions. It
 publishes port 55432 only on `127.0.0.1`. The test entry point accepts that **exact**
 fixed synthetic-credential endpoint only with `POSTGRES_TEST_CONFIRM=ISOLATED_CI_ONLY`
