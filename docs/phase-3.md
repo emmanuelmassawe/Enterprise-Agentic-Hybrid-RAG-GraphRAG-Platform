@@ -172,8 +172,8 @@ of multi-connection advisory-lock race behavior. Live PostgreSQL and Neon result
 are recorded separately below; they do not change the scope of these embedded tests.
 
 Full-repository gates pass: `pnpm lint`, `pnpm typecheck`, `pnpm build` and
-`pnpm test` (**475 tests**: API 259, core 128, guardrails 26, auth 19,
-config 15, contracts 13, gateway 9, observability 3, web 3). Policy validation,
+`pnpm test` (**499 tests**: API 275, core 128, guardrails 26, auth 19,
+config 23, contracts 13, gateway 9, observability 3, web 3). Policy validation,
 Worker policy-bundle drift, generated OpenAPI drift and `git diff --check` pass.
 No live R2/Gemini/Cloudflare/Neo4j evaluation was performed in these offline
 checks. Passing fake-model checks is not a red-team ASR report. Model selections, cost caps and review thresholds
@@ -255,3 +255,34 @@ local gates and limitations are described below.
   events. The successful historical Neon run predates this tool boundary; it is
   **not** live validation of this new code. No live model/tool evaluation or
   production deployment was performed for this slice.
+
+
+## Filtered ANN correction and PR #8 CI evidence
+
+The initial tool PR [CI run 46366548366](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46366548366)
+failed filtered ANN recall@10: **0.760 < 0.800**, despite filling ten slots.
+This was retained as a merge blocker, not dismissed or rerun until green.
+
+Commit `47ff213` corrects chunk and entity ANN ordering with a shared materialized
+candidate query: bounded policy-controlled 4× pool, then outer
+`ORDER BY distance + 0, id LIMIT k`. Tenant/ACL/quarantine/document restrictions
+remain inside candidates. The old direct relaxed LIMIT-k query is a measured
+control. [ADR-0018](adr/0018-relaxed-ann-materialized-candidates.md) corrects the
+prior automatic-re-sort assumption and records the limits of the diagnosis.
+
+[CI run 46370019850](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46370019850)
+passed **all four jobs** on that commit: JS, Python, Docker pgvector database,
+and static gates. The database job runs a fixed three independent HNSW builds;
+every build must pass the unchanged **>=0.800** threshold, full LIMIT, index-plan,
+ordering and isolation assertions. First-pass annotations show pgvector 0.8.7
+production recall **1.000 / 1.000 / 1.000**, with iterative-off recall 0.000.
+The raw control also scored 1.000 on those builds, so this CI run alone does not
+reproduce or establish the sole cause of the historical 0.760. Local paired
+measurement separately observed raw recall 0.820 with three distance inversions
+versus corrected recall 1.000 on the same index. The second same-database
+migration/seed/three-build test step passed too. Any failing build is sticky;
+there is no retry-until-green or lowered threshold.
+
+This clears the observed database CI blocker for the tested commit, not the
+remaining Phase-3 acceptance criteria or production-scale recall/latency work.
+No new live Neon/model/provider execution or deployment was performed.
