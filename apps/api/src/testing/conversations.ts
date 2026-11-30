@@ -265,6 +265,7 @@ export class FakeConversationStore implements ConversationStore {
       status: input.answer.abstained ? "abstained" : "done",
       route: input.answer.route,
       result: structuredClone(input.answer),
+      degraded: [...input.answer.degraded],
       evidenceState: structuredClone(input.evidenceState),
       usage: structuredClone(input.usage),
       reservedUsage: structuredClone(input.reservedUsage),
@@ -293,6 +294,9 @@ export class FakeConversationStore implements ConversationStore {
       if (accounting) {
         run.usage = structuredClone(accounting.usage);
         run.reservedUsage = structuredClone(accounting.reservedUsage);
+        run.degraded = structuredClone(
+          accounting.degraded ?? run.degraded ?? [],
+        );
       } else run.usage.usageEstimated = true;
     }
   }

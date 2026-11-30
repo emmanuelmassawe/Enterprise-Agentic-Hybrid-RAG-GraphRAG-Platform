@@ -270,7 +270,12 @@ export interface AgentPolicy {
     summaryModel: string;
   };
   retention: { days: number; batchSize: number; maxBatches: number };
-  fallback: { enabled: boolean; maxPassages: number; maxChars: number };
+  fallback: {
+    enabled: boolean;
+    maxPassages: number;
+    maxChars: number;
+    retryAfterSeconds: number;
+  };
   /** §9.5 answer review-queue triggers. */
   review: {
     confidenceThreshold: number;

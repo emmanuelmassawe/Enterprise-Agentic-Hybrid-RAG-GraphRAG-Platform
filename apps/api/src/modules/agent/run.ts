@@ -7,6 +7,7 @@ import {
   type Citation,
   type AgentAnswer,
   type RetrievalRoute,
+  type DegradedStep,
 } from "@platform/contracts";
 import {
   agentStepKind,
@@ -74,11 +75,17 @@ export class AgentExecutionFailure extends Error {
   constructor(
     readonly usage: MeasuredRunUsage,
     readonly reservedUsage: AgentMachine["usage"],
+    readonly degraded: DegradedStep[] = [],
   ) {
     super("agent_accounting_failed");
     this.name = "AgentExecutionFailure";
   }
 }
+
+/** No authorized retrieval result can be served after dependency exhaustion.
+ * Carries accounting only; HTTP can return 503 before headers, SSE emits error.
+ */
+export class AgentAvailabilityFailure extends AgentExecutionFailure {}
 
 export class AgentStoppedError extends Error {
   constructor() {
@@ -179,6 +186,7 @@ export async function runReadOnlyAgent(
   let flagged = false;
   let closing = false;
   let modelTransportFailed = false;
+  let retrievalUnavailable = false;
   const activeModels = new Set<Promise<unknown>>();
   let guardIndex = 0;
   const guardStats = { tier0Ms: 0, tier1Invoked: false };
@@ -516,6 +524,21 @@ export async function runReadOnlyAgent(
       try {
         switch (state) {
           case "route": {
+            // Only guarded, unflagged first-turn queries are speculated. Memory
+            // may rewrite the query; risky input and zero-tool budgets must not
+            // buy an otherwise unusable embedding. No document/tool I/O occurs.
+            const prepared =
+              !memory &&
+              !flagged &&
+              limits().maxToolCalls > 0 &&
+              deps.retrieval.prepareQuery
+                ? deadline(policy.execution.retrievalTimeoutMs, (signal) =>
+                    deps.retrieval.prepareQuery!({ query, signal, reserve }),
+                  ).then(
+                    () => ({ ok: true as const }),
+                    (error) => ({ ok: false as const, error }),
+                  )
+                : undefined;
             let route: RetrievalRoute = policy.router.uncertainRoute;
             try {
               const result = await ask(
@@ -535,6 +558,8 @@ export async function runReadOnlyAgent(
               // §8.7: router failure/uncertainty falls back to lookup, not an
               // invented answer. Free-tier policy blocks must not be bypassed.
             }
+            const preparation = await prepared;
+            if (preparation && !preparation.ok) throw preparation.error;
             outcome = { state, route };
             break;
           }
@@ -600,6 +625,9 @@ export async function runReadOnlyAgent(
               if (!next.tool) break;
               call = next.tool;
             }
+            retrievalUnavailable =
+              retrieved.chunks.length === 0 &&
+              retrieved.degraded.includes("retrieval_only");
             // Only fresh hydrated chunks can become citable evidence. Metadata
             // can select another bounded/audited read, never justify an answer.
             for (const step of retrieved.degraded)
@@ -738,12 +766,20 @@ export async function runReadOnlyAgent(
       );
     }
     // Conservative ladder endpoint: only literal, already guarded current
-    // passages after a MODEL TRANSPORT failure. Never recycle an invalid draft,
-    // a guard/policy denial, cancellation or an expired budget as a fallback.
+    // passages after a MODEL TRANSPORT failure or a denied paid/step reservation.
+    // Never reuse an invalid draft or bypass guards, cancellation or wall time.
+    // Skipping paid GRADE/VERIFY is safe ONLY because the response is rebuilt
+    // from literal source extracts, never a synthesized candidate.
     if (
       machine.state === "abstain" &&
       policy.fallback.enabled &&
-      modelTransportFailed &&
+      (modelTransportFailed ||
+        [
+          "budget_steps",
+          "budget_llmCalls",
+          "budget_inputTokens",
+          "budget_costMicroUsd",
+        ].includes(machine.stopReason ?? "")) &&
       !flagged &&
       !deps.signal?.aborted &&
       remaining() > 0 &&
@@ -886,10 +922,17 @@ export async function runReadOnlyAgent(
       () => meter.flush({ runId: deps.runId }),
     );
   } catch {
-    throw new AgentExecutionFailure(usage, machine.usage);
+    throw new AgentExecutionFailure(usage, machine.usage, machine.degraded);
   }
   if (machine.state === "done" && (remaining() <= 0 || deps.signal?.aborted))
     machine = failAgentStep({ ...machine, state: "verify", answer: undefined });
+  if (
+    retrievalUnavailable &&
+    machine.state === "abstain" &&
+    !flagged &&
+    !deps.signal?.aborted
+  )
+    throw new AgentAvailabilityFailure(usage, machine.usage, machine.degraded);
   const answer = AgentAnswerSchema.parse(machine.answer);
   return {
     answer,

@@ -520,4 +520,32 @@ describe("Neon conversation SQL on embedded PostgreSQL", () => {
       sweep.sweep({ before: new Date().toISOString(), batchSize: 1001 }),
     ).rejects.toThrow("invalid_maintenance_budget");
   });
+  it("persists failure degradation with accounting and fences later failed writers", async () => {
+    await store.create({
+      id: CONV,
+      title: null,
+      requestSha256: "a".repeat(64),
+    });
+    await store.begin(admission);
+    await store.fail(RUN, "run_failed", {
+      usage: completion.usage,
+      reservedUsage: completion.reservedUsage,
+      degraded: ["graph", "retrieval_only"],
+    });
+    expect(await store.getRun(RUN)).toMatchObject({
+      status: "failed",
+      degraded: ["graph", "retrieval_only"],
+      result: null,
+      usage: completion.usage,
+    });
+    await store.fail(RUN, "cancelled", {
+      usage: completion.usage,
+      reservedUsage: completion.reservedUsage,
+      degraded: [],
+    });
+    expect(await store.getRun(RUN)).toMatchObject({
+      errorCode: "run_failed",
+      degraded: ["graph", "retrieval_only"],
+    });
+  });
 });

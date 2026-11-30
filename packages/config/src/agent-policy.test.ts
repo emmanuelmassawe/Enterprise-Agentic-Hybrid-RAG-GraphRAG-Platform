@@ -82,6 +82,7 @@ describe("agent policy", () => {
     doc.retention.maxBatches = 101;
     doc.conversation.streamChunkChars = 0;
     doc.fallback.maxPassages = 100;
+    doc.fallback.retryAfterSeconds = 0;
     expect(validatePolicy("agent", doc, schema).length).toBeGreaterThanOrEqual(
       1,
     );

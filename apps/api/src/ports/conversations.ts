@@ -1,5 +1,6 @@
 import type {
   AgentAnswer,
+  DegradedStep,
   AgentToolEvent,
   AgentRunStatus,
   ErrorCode,
@@ -36,6 +37,7 @@ export interface MeasuredRunUsage {
 export interface RunAccounting {
   usage: MeasuredRunUsage;
   reservedUsage: AgentUsage;
+  degraded?: DegradedStep[];
 }
 export interface ConversationRow {
   id: string;
@@ -48,6 +50,7 @@ export interface StoredAgentRun {
   conversationId: string;
   requestSha256: string;
   status: AgentRunStatus;
+  degraded?: DegradedStep[];
   route: RetrievalRoute | null;
   createdAt: string;
   leaseExpiresAt: string | null;

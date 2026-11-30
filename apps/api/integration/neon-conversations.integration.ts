@@ -625,4 +625,28 @@ describe("Direct PostgreSQL conversation lifecycle and concurrency SQL", () => {
       "invalid_maintenance_budget",
     );
   });
+  it("retains degraded failure metadata and accounting across independent sessions", async () => {
+    const input = admission();
+    await first.begin(input);
+    await first.fail(input.id, "run_failed", {
+      usage,
+      reservedUsage,
+      degraded: ["graph", "retrieval_only"],
+    });
+    expect(await second.getRun(input.id)).toMatchObject({
+      status: "failed",
+      result: null,
+      usage,
+      degraded: ["graph", "retrieval_only"],
+    });
+    await second.fail(input.id, "cancelled", {
+      usage,
+      reservedUsage,
+      degraded: [],
+    });
+    expect(await first.getRun(input.id)).toMatchObject({
+      errorCode: "run_failed",
+      degraded: ["graph", "retrieval_only"],
+    });
+  });
 });

@@ -467,7 +467,8 @@
     "fallback": {
       "enabled": true,
       "maxPassages": 2,
-      "maxChars": 2000
+      "maxChars": 2000,
+      "retryAfterSeconds": 5
     }
   },
   "hitl": {

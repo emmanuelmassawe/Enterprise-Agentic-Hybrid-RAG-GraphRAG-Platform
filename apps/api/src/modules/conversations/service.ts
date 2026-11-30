@@ -224,7 +224,11 @@ export async function executeMessage(
       run.id,
       signal?.aborted ? "cancelled" : "run_failed",
       error instanceof AgentExecutionFailure
-        ? { usage: error.usage, reservedUsage: error.reservedUsage }
+        ? {
+            usage: error.usage,
+            reservedUsage: error.reservedUsage,
+            degraded: error.degraded,
+          }
         : accounting,
     );
     throw error;
@@ -249,7 +253,7 @@ export function publicRun(run: StoredAgentRun) {
     latencyMs: run.latencyMs,
     tools: run.toolEvents,
     guardStats: run.guardStats,
-    degraded: run.result?.degraded ?? [],
+    degraded: run.degraded ?? run.result?.degraded ?? [],
     createdAt: run.createdAt,
     errorCode: run.errorCode,
   });

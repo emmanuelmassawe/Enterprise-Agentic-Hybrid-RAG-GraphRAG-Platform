@@ -194,3 +194,148 @@ describe("agent retrieval budgeting and accounting", () => {
     expect(h.world.calls.embed).toBe(0);
   });
 });
+
+describe("speculative query embedding single-flight", () => {
+  function setup() {
+    const h = harness();
+    const adapter = createAgentRetrieval(h.deps, scopeFor(), RUN, h.meter);
+    const context = {
+      signal: new AbortController().signal,
+      reserve: (e: StepEstimate) => {
+        h.reservations.push(e);
+      },
+    };
+    return { ...h, adapter, context };
+  }
+  it("shares simultaneous normalized query preparations with actual search", async () => {
+    const h = setup();
+    await Promise.all([
+      h.adapter.prepareQuery!({ ...h.context, query: " Refund  POLICY " }),
+      h.adapter.prepareQuery!({ ...h.context, query: "refund policy" }),
+    ]);
+    const result = await h.adapter.retrieve({
+      ...h.context,
+      query: "refund policy",
+      route: "lookup",
+    });
+    await h.adapter.settlePaidCalls();
+    expect(result.chunks.length).toBeGreaterThan(0);
+    expect(h.world.calls.embed).toBe(1);
+    expect(h.reservations).toHaveLength(1);
+    expect(h.meter.events.filter((e) => e.kind === "embedding")).toHaveLength(
+      1,
+    );
+  });
+  it("does not retry an unconfirmed provider call when search consumes its failed preparation", async () => {
+    const h = setup();
+    h.deps.embeddings = new FakeEmbeddingProvider(h.world, {
+      failWith: new Error("offline"),
+    });
+    await h.adapter.prepareQuery!({ ...h.context, query: "refund policy" });
+    const result = await h.adapter.retrieve({
+      ...h.context,
+      query: "refund policy",
+      route: "lookup",
+    });
+    await h.adapter.settlePaidCalls();
+    expect(result.degraded).toContain("reduced_context");
+    expect(h.world.calls.embed).toBe(1);
+    expect(h.meter.events.filter((e) => e.kind === "embedding")).toHaveLength(
+      1,
+    );
+    expect(h.meter.events[0]?.meta).toMatchObject({
+      usageEstimated: true,
+      outcome: "unconfirmed",
+    });
+  });
+  it("never treats missing prices or reservation rejection as a transient dependency failure", async () => {
+    const h = setup();
+    await expect(
+      h.adapter.prepareQuery!({
+        ...h.context,
+        query: "refund policy",
+        reserve: () => {
+          throw Error("budget");
+        },
+      }),
+    ).rejects.toThrow("embedding_budget_denied");
+    expect(h.world.calls.embed).toBe(0);
+    const other = setup();
+    other.deps.embeddings = new FakeEmbeddingProvider(other.world, {
+      model: "unpriced",
+    });
+    await expect(
+      other.adapter.prepareQuery!({ ...other.context, query: "refund policy" }),
+    ).rejects.toThrow("retrieval_price_missing");
+    expect(other.world.calls.embed).toBe(0);
+  });
+  it("meters an unused speculative query and a different follow-up query separately", async () => {
+    const h = setup();
+    await h.adapter.prepareQuery!({ ...h.context, query: "original query" });
+    await h.adapter.retrieve({
+      ...h.context,
+      query: "refund policy",
+      route: "lookup",
+    });
+    await h.adapter.settlePaidCalls();
+    expect(h.world.calls.embed).toBe(2);
+    expect(h.reservations).toHaveLength(2);
+    expect(h.meter.events.filter((e) => e.kind === "embedding")).toHaveLength(
+      2,
+    );
+  });
+  it("does no paid preparation for an aborted or closed run", async () => {
+    const h = setup();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      h.adapter.prepareQuery!({
+        ...h.context,
+        query: "refund",
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("retrieval_cancelled");
+    await h.adapter.settlePaidCalls();
+    await expect(
+      h.adapter.prepareQuery!({ ...h.context, query: "refund" }),
+    ).rejects.toThrow("retrieval_cancelled");
+    expect(h.world.calls.embed).toBe(0);
+  });
+});
+
+describe("speculative embedding invalid usage remains fatal", () => {
+  it.each([-1, 1.25, Number.NaN, 10000000])(
+    "rejects provider usage %s and never buys a retry",
+    async (tokens) => {
+      const h = harness();
+      const base = h.deps.embeddings;
+      h.deps.embeddings = {
+        space: base.space,
+        embed: async (texts, task) => {
+          const result = await base.embed(texts, task);
+          return { ...result, usage: { ...result.usage, tokens } };
+        },
+      };
+      const adapter = createAgentRetrieval(h.deps, scopeFor(), RUN, h.meter);
+      const context = {
+        signal: new AbortController().signal,
+        reserve: () => {},
+      };
+      await expect(
+        adapter.prepareQuery!({ ...context, query: "refund policy" }),
+      ).rejects.toThrow();
+      await expect(
+        adapter.retrieve({
+          ...context,
+          query: "refund policy",
+          route: "lookup",
+        }),
+      ).rejects.toThrow();
+      await adapter.settlePaidCalls();
+      expect(h.world.calls.embed).toBe(1);
+      expect(h.meter.events.filter((e) => e.kind === "embedding")).toHaveLength(
+        1,
+      );
+    },
+  );
+});

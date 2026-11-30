@@ -1,3 +1,4 @@
+import { createRunEmbedding, EmbeddingAccountingFailure } from "./embedding.js";
 import { principalKeys } from "@platform/core";
 import type { ApiDeps } from "../../deps.js";
 import type {
@@ -40,7 +41,18 @@ export function createAgentRetrieval(
     });
   const activePaid: Promise<unknown>[] = [];
   let closed = false;
+  const runEmbedding = createRunEmbedding(deps, scope, runId, meter, {
+    closed: () => closed,
+    track: (work) => {
+      activePaid.push(work);
+    },
+  });
   return {
+    prepareQuery(params) {
+      const work = runEmbedding.prepare(params.query, params);
+      activePaid.push(work);
+      return work;
+    },
     async settlePaidCalls() {
       closed = true;
       await Promise.allSettled(activePaid);
@@ -103,67 +115,16 @@ export function createAgentRetrieval(
       }
       const embeddings: EmbeddingProvider = {
         space: deps.embeddings.space,
-        embed: (texts, task) =>
-          track(
-            (async () => {
-              const model = deps.embeddings.space.model;
-              const inputTokens = boundTokens(texts.join("\n"));
-              reserve("embedding", "google", model, inputTokens);
-              let measured = false;
-              try {
-                const result = await agentDeadline(
-                  params.signal,
-                  deps.policies.retrieval.timeouts.embedMs,
-                  (signal) =>
-                    deps.embeddings.embed(texts, task, {
-                      signal,
-                      retry: false,
-                      timeoutMs: deps.policies.retrieval.timeouts.embedMs,
-                    }),
-                );
-                if (
-                  !Number.isSafeInteger(result.usage.tokens) ||
-                  result.usage.tokens < 0
-                ) {
-                  fatal = new Error("invalid_embedding_usage");
-                  throw fatal;
-                }
-                meter.record({
-                  kind: "embedding",
-                  provider: "google",
-                  model,
-                  inputTokens: result.usage.tokens,
-                  cached: result.usage.cached,
-                  subjectId: runId,
-                  meta: {
-                    task,
-                    usageEstimated: result.usage.estimated ?? false,
-                  },
-                });
-                measured = true;
-                if (result.usage.tokens > inputTokens) {
-                  fatal = new Error("provider_exceeded_reservation");
-                  throw fatal;
-                }
-                return result;
-              } catch (error) {
-                if (!measured)
-                  meter.record({
-                    kind: "embedding",
-                    provider: "google",
-                    model,
-                    inputTokens,
-                    subjectId: runId,
-                    meta: {
-                      task,
-                      usageEstimated: true,
-                      outcome: "unconfirmed",
-                    },
-                  });
-                throw error;
-              }
-            })(),
-          ),
+        embed: (texts, task) => {
+          const work = runEmbedding
+            .embed(params, texts, task)
+            .catch((error) => {
+              if (error instanceof EmbeddingAccountingFailure) fatal = error;
+              throw error;
+            });
+          pending.push(work);
+          return work;
+        },
       };
       const budgetedLlm: LlmProvider = {
         generate: (req) =>

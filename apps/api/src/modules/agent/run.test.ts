@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { LlmRequest, TenantScope } from "../../ports/index.js";
 import { createTestDeps } from "../../testing/deps.js";
 import {
   createWorld,
   FakeLlmProvider,
+  FakeReranker,
   seedDocument,
   TENANT_A,
   TENANT_B,
@@ -66,7 +67,7 @@ function harness(respond: (req: LlmRequest) => string = reply) {
     ],
   });
   const llm = new FakeLlmProvider(world, respond);
-  const { deps } = createTestDeps({ world, llm });
+  const { deps, embeddings } = createTestDeps({ world, llm });
   const traces: AgentTrace[] = [];
   const run = (
     query = "What is the refund policy?",
@@ -83,10 +84,43 @@ function harness(respond: (req: LlmRequest) => string = reply) {
         traces.push(step);
       },
     });
-  return { world, deps, llm, traces, run };
+  return { world, deps, llm, embeddings, traces, run };
 }
 
 describe("read-only agent with real retrieval and safety modules", () => {
+  it("overlaps routing and embedding, sharing one paid embedding with later search", async () => {
+    const h = harness();
+    let routeStarted!: () => void, embedStarted!: () => void;
+    const routing = new Promise<void>((resolve) => {
+      routeStarted = resolve;
+    });
+    const embedding = new Promise<void>((resolve) => {
+      embedStarted = resolve;
+    });
+    const originalLlm = h.llm.generate.bind(h.llm);
+    const originalEmbed = h.embeddings.embed.bind(h.embeddings);
+    let overlap = false;
+    vi.spyOn(h.llm, "generate").mockImplementation(async (req) => {
+      if (req.prompt.includes("Task: Classify")) {
+        routeStarted();
+        await embedding;
+        overlap = !req.signal?.aborted;
+      }
+      return originalLlm(req);
+    });
+    vi.spyOn(h.embeddings, "embed").mockImplementation(async (texts, task) => {
+      embedStarted();
+      await routing;
+      return originalEmbed(texts, task);
+    });
+    const result = await h.run();
+    expect(overlap).toBe(true);
+    expect(result.answer.abstained).toBe(false);
+    expect(h.world.calls.embed).toBe(1);
+    expect(
+      h.world.published[0]?.usageEvents.filter((e) => e.kind === "embedding"),
+    ).toHaveLength(1);
+  });
   it("routes, retrieves, grades, synthesizes, verifies and publishes one audited result", async () => {
     const h = harness();
     const result = await h.run();
@@ -145,7 +179,7 @@ describe("read-only agent with real retrieval and safety modules", () => {
     const result = await h.run();
     expect(result.answer.abstained).toBe(false);
     expect(result.machine.usage.toolCalls).toBe(1);
-    expect(h.world.calls.embed).toBe(0);
+    expect(h.world.calls.embed).toBe(1); // guarded original-query speculation, not tool I/O
     expect(h.world.audit.map((a) => a.action)).toEqual([
       "agent.tool.started",
       "agent.tool.succeeded",
@@ -173,7 +207,12 @@ describe("read-only agent with real retrieval and safety modules", () => {
         h.deps.policies.agent.budgets.maxToolCalls = 0;
       }
       expect((await h.run()).answer.abstained).toBe(true);
-      expect(h.world.calls.embed).toBe(0);
+      expect(h.world.calls.embed).toBe(mode === "budget" ? 0 : 1);
+      expect(
+        h.embeddings.requests.every((r) =>
+          r.texts.every((text) => text === "what is the refund policy?"),
+        ),
+      ).toBe(true);
       expect(h.world.calls.llm).toBe(1);
       expect(h.world.audit[0]?.meta).toMatchObject({
         phase: "denied",
@@ -196,7 +235,10 @@ describe("read-only agent with real retrieval and safety modules", () => {
         : reply(req),
     );
     expect((await h.run()).answer.abstained).toBe(true);
-    expect(h.world.calls.embed).toBe(0);
+    expect(h.world.calls.embed).toBe(1); // guarded original-query speculation, not tool I/O
+    expect(h.embeddings.requests.flatMap((r) => r.texts)).toEqual([
+      "what is the refund policy?",
+    ]);
     expect(h.world.audit.some((a) => a.action === "agent.tool.succeeded")).toBe(
       false,
     );
@@ -210,7 +252,7 @@ describe("read-only agent with real retrieval and safety modules", () => {
     });
     const result = await h.run();
     expect(result.answer.abstained).toBe(true);
-    expect(h.world.calls.embed).toBe(0);
+    expect(h.world.calls.embed).toBe(1); // guarded original-query speculation, not tool I/O
     expect(JSON.stringify(result.answer)).not.toContain("private");
   });
   it("treats document-list observations as untrusted metadata, not citable evidence", async () => {
@@ -561,7 +603,7 @@ describe("bounded tool navigation", () => {
       phase: "denied",
       reason: "invalid_call",
     });
-    expect(h.world.calls.embed).toBe(0);
+    expect(h.world.calls.embed).toBe(1); // guarded original-query speculation, not tool I/O
   });
   it("stops repeated metadata navigation at the configured tool budget", async () => {
     const h = harness((req) => {
@@ -580,7 +622,7 @@ describe("bounded tool navigation", () => {
     expect(
       h.world.audit.filter((a) => a.action === "agent.tool.started"),
     ).toHaveLength(2);
-    expect(h.world.calls.embed).toBe(0);
+    expect(h.world.calls.embed).toBe(1); // guarded original-query speculation, not tool I/O
   });
 });
 
@@ -612,6 +654,86 @@ describe("conservative literal-passage degradation", () => {
       expect(h.traces.at(-1)?.summary.stopReason).toBe(
         "literal_passage_fallback",
       );
+    },
+  );
+  it("tests the ordered ladder across graph/rerank failures, paid-judge skip and reduced literal output", async () => {
+    const h = harness((req) =>
+      req.prompt.includes("Task: Classify")
+        ? '{"route":"relational","confidence":0.9}'
+        : reply(req),
+    );
+    seedDocument(h.world, {
+      tenantId: TENANT_A,
+      documentId: DOC,
+      versionId: VER,
+      title: "Refund policy",
+      chunks: [
+        {
+          id: CHUNK,
+          text: "Refunds are allowed for thirty days.",
+          pageStart: 1,
+        },
+        {
+          id: "88888888-8888-4888-8888-888888888888",
+          text: "Office opening hours vary.",
+          pageStart: 2,
+        },
+      ],
+    });
+    h.deps.backend.graph = undefined;
+    h.deps.backend.entities = undefined;
+    h.deps.reranker = new FakeReranker({ failCalls: 1 });
+    h.deps.policies.agent.budgets.maxLlmCalls = 2;
+    const result = await h.run();
+    expect(result.answer.abstained).toBe(false);
+    expect(result.answer.degraded).toEqual([
+      "graph",
+      "rerank",
+      "grade_verify",
+      "reduced_context",
+      "retrieval_only",
+    ]);
+    expect(
+      result.answer.answer.startsWith(
+        "Source passages (not a synthesized answer):",
+      ),
+    ).toBe(true);
+    expect(result.answer.citations).toContainEqual(citation);
+    expect(result.answer.citations.length).toBeLessThanOrEqual(
+      h.deps.policies.agent.fallback.maxPassages,
+    );
+    expect(
+      h.llm.requests.some(
+        (r) =>
+          r.prompt.includes("Task: Answer ONLY") ||
+          r.prompt.includes("Task: Check EVERY"),
+      ),
+    ).toBe(false);
+  });
+  it.each(["llm", "steps"])(
+    "uses only literal extracts after a denied %s reservation",
+    async (mode) => {
+      const h = harness();
+      if (mode === "llm") h.deps.policies.agent.budgets.maxLlmCalls = 2;
+      else h.deps.policies.agent.budgets.maxSteps = 3;
+      const result = await h.run();
+      expect(result.answer.abstained).toBe(false);
+      expect(result.answer.confidence).toBe(0);
+      expect(result.answer.answer).toBe(
+        `Source passages (not a synthesized answer):\nRefunds are allowed for thirty days. [${DOC}:1]`,
+      );
+      expect(result.answer.degraded).toEqual([
+        "grade_verify",
+        "reduced_context",
+        "retrieval_only",
+      ]);
+      expect(
+        h.llm.requests.some((r) => r.prompt.includes("Task: Answer ONLY")),
+      ).toBe(false);
+      expect(result.machine.usage.llmCalls).toBeLessThanOrEqual(
+        h.deps.policies.agent.budgets.maxLlmCalls,
+      );
+      expect(h.world.published).toHaveLength(1);
     },
   );
   it("abstains when a late failure has already exceeded lowered degraded ceilings", async () => {

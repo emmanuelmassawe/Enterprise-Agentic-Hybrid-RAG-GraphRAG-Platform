@@ -196,8 +196,10 @@ retention:
   batchSize: 100
   maxBatches: 10
 
-# Transport failure can return literal authorized passages, never an unverified draft.
+# Transport failure or denied paid/step reservation can return literal authorized
+# passages under lowered ceilings, never an unverified draft.
 fallback:
   enabled: true
   maxPassages: 2
   maxChars: 2000
+  retryAfterSeconds: 5
