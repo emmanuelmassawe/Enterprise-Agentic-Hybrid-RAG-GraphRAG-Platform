@@ -537,7 +537,7 @@ describe("Direct PostgreSQL conversation lifecycle and concurrency SQL", () => {
       [oldGuard, tenant, newGuard, otherGuard, otherTenant],
     );
     await owner.query(
-      "insert into usage_events (id, tenant_id, run_id, kind, event_id, ts) values ($1,$2,$3,'llm',$1::text,clock_timestamp() - interval '40 days')",
+      "insert into usage_events (id, tenant_id, run_id, kind, event_id, ts) values ($1::uuid,$2,$3,'llm',$1::text,clock_timestamp() - interval '40 days')",
       [ledger, tenant, old.id],
     );
     await owner.query(
