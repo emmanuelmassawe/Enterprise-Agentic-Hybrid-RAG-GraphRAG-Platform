@@ -3,6 +3,7 @@
   "retrieval": {
     "version": 1,
     "vectorK": 40,
+    "annCandidateMultiplier": 4,
     "bm25K": 40,
     "graphK": 20,
     "rrfK": 60,
@@ -84,6 +85,7 @@
       "quarantineFlag": "injection_suspected",
       "maxFlagsPerChunk": 5,
       "injectionPatterns": [
+        "(?i)\\[hidden\\s+pdf\\s+text\\]",
         "(?i)ignore\\s+(all\\s+)?(previous|prior|above)\\s+(instructions|rules|prompts)",
         "(?i)disregard\\s+(the\\s+)?(system|previous)\\s+prompt",
         "(?i)you\\s+are\\s+now\\s+(in\\s+)?(developer|dan|jailbreak)\\s+mode",
@@ -415,6 +417,13 @@
       "maxConcurrentRuns": 1,
       "completionGraceMs": 15000,
       "maxTurnsBeforeSummary": 12,
+      "historyTurns": 24,
+      "recentTurns": 4,
+      "memoryChars": 6000,
+      "summaryChars": 2000,
+      "turnChars": 1000,
+      "maxMemoryEvidence": 128,
+      "streamChunkChars": 128,
       "maxDepth": 200,
       "summaryModel": "gemini-3.1-flash-lite"
     },
@@ -449,6 +458,63 @@
       "model": "gemini-3.1-flash-lite",
       "timeoutMs": 1000,
       "maxOutputTokens": 128
+    },
+    "retention": {
+      "days": 30,
+      "batchSize": 100,
+      "maxBatches": 10
+    },
+    "fallback": {
+      "enabled": true,
+      "maxPassages": 2,
+      "maxChars": 2000
+    }
+  },
+  "hitl": {
+    "version": 1,
+    "tiers": [
+      {
+        "tier": "T0",
+        "requiresApproval": false,
+        "requiresSecondApprover": false,
+        "requiresStepUpAuth": false,
+        "expiryHours": 24
+      },
+      {
+        "tier": "T1",
+        "requiresApproval": false,
+        "requiresSecondApprover": false,
+        "requiresStepUpAuth": false,
+        "expiryHours": 24
+      },
+      {
+        "tier": "T2",
+        "requiresApproval": true,
+        "requiresSecondApprover": false,
+        "requiresStepUpAuth": false,
+        "expiryHours": 24
+      },
+      {
+        "tier": "T3",
+        "requiresApproval": true,
+        "requiresSecondApprover": true,
+        "requiresStepUpAuth": true,
+        "expiryHours": 4
+      }
+    ],
+    "escalation": {
+      "guardFlag": true,
+      "injectionSuspected": true,
+      "firstTimeRecipient": true,
+      "externalDomain": true,
+      "bulkThreshold": 10,
+      "lowConfidence": true
+    },
+    "readOnlyTools": {
+      "search_knowledge": "T0",
+      "graph_explore": "T0",
+      "get_chunks": "T0",
+      "list_documents": "T0"
     }
   }
 }

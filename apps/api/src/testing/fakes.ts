@@ -1,3 +1,4 @@
+import { AgentToolEventSchema } from "@platform/contracts";
 import {
   FakeConversationStore,
   type FakeConversation,
@@ -215,9 +216,7 @@ class FakeDocumentStore implements DocumentStore {
     };
   }
 
-  async get(
-    documentId: string,
-  ): Promise<{
+  async get(documentId: string): Promise<{
     document: DocumentRow;
     version: DocumentVersionRow | null;
   } | null> {
@@ -706,6 +705,8 @@ class FakeHealth implements HealthStore {
 export class FakeBackend implements Backend {
   readonly world: FakeWorld;
   readonly conversations: Backend["conversations"];
+  readonly maintenance: Backend["maintenance"];
+  readonly toolAudit: Backend["toolAudit"];
   readonly documents: Backend["documents"];
   readonly jobs: Backend["jobs"];
   readonly usage: Backend["usage"];
@@ -735,6 +736,87 @@ export class FakeBackend implements Backend {
     } = {},
   ) {
     this.world = world;
+    this.toolAudit = {
+      forTenant: (scope) => ({
+        record: async (runId, event) => {
+          world.audit.push({
+            tenantId: scope.tenantId,
+            actor: scope.userId,
+            action: `agent.tool.${event.phase}`,
+            targetType: "agent_run",
+            targetId: runId,
+            meta: AgentToolEventSchema.parse(event),
+          });
+        },
+      }),
+    };
+    this.maintenance = {
+      forTenant: (scope) => ({
+        sweep: async ({ before, batchSize }) => {
+          if (
+            !Number.isSafeInteger(batchSize) ||
+            batchSize < 1 ||
+            batchSize > 1000 ||
+            !Number.isFinite(Date.parse(before))
+          )
+            throw new Error("invalid_maintenance_budget");
+          let expired = 0;
+          for (const r of world.runs.values())
+            if (
+              r.tenantId === scope.tenantId &&
+              r.row.status === "running" &&
+              expired < batchSize &&
+              (!r.row.leaseExpiresAt ||
+                Date.parse(r.row.leaseExpiresAt) <= world.clock.now)
+            ) {
+              r.row.status = "failed";
+              r.row.errorCode = "run_expired";
+              r.row.usage.usageEstimated = true;
+              r.row.leaseExpiresAt = null;
+              expired++;
+            }
+          const victims = [...world.runs]
+            .filter(
+              ([, r]) =>
+                r.tenantId === scope.tenantId &&
+                r.row.status !== "running" &&
+                r.row.createdAt < before,
+            )
+            .slice(0, batchSize)
+            .map(([id]) => id);
+          const oldMessageCount = world.messages.length;
+          world.messages = world.messages.filter(
+            (m) => m.tenantId !== scope.tenantId || !victims.includes(m.runId),
+          );
+          for (const id of victims) world.runs.delete(id);
+          const guards = world.guardrailEvents
+            .filter((g) => g.tenantId === scope.tenantId && g.at < before)
+            .slice(0, batchSize);
+          world.guardrailEvents = world.guardrailEvents.filter(
+            (g) => !guards.includes(g),
+          );
+          const conv = [...world.conversations]
+            .filter(
+              ([id, c]) =>
+                c.tenantId === scope.tenantId &&
+                c.row.createdAt < before &&
+                !world.messages.some((m) => m.conversationId === id) &&
+                ![...world.runs.values()].some(
+                  (r) => r.row.conversationId === id,
+                ),
+            )
+            .slice(0, batchSize);
+          for (const [id] of conv) world.conversations.delete(id);
+          return {
+            expired,
+            runs: victims.length,
+            messages: oldMessageCount - world.messages.length,
+            guards: guards.length,
+            conversations: conv.length,
+          };
+        },
+      }),
+    };
     this.conversations = {
       forTenant: (scope) => new FakeConversationStore(world, scope),
     };
@@ -793,9 +875,7 @@ export class FakeObjectStore implements ObjectStore {
     };
   }
 
-  async head(
-    key: string,
-  ): Promise<{
+  async head(key: string): Promise<{
     exists: boolean;
     sizeBytes: number;
     etag: string | null;

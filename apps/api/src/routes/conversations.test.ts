@@ -75,7 +75,7 @@ function events(text: string): AgentStreamEvent[] {
       return AgentStreamEventSchema.parse({ event, data: JSON.parse(data) });
     });
 }
-function setup() {
+function setup(respond: (request: LlmRequest) => string = reply) {
   const world = createWorld();
   seedDocument(world, {
     tenantId: TENANT_A,
@@ -88,7 +88,7 @@ function setup() {
   });
   const test = createTestDeps({
     world,
-    llm: new FakeLlmProvider(world, reply),
+    llm: new FakeLlmProvider(world, respond),
   });
   const app = createApiApp(test.deps);
   const create = async (
@@ -197,8 +197,30 @@ describe("conversation and run routes", () => {
       event: "done",
       data: { ...answer, abstained: false },
     });
-    expect(wire.some((e) => e.event === "token")).toBe(false);
+    expect(
+      wire
+        .filter((e) => e.event === "token")
+        .map((e) => (e.event === "token" ? e.data.text : ""))
+        .join(""),
+    ).toBe(answer.answer);
+    expect(wire.findIndex((e) => e.event === "token")).toBeGreaterThan(
+      wire.findIndex((e) => e.event === "citations"),
+    );
     expect(wire.some((e) => e.event === "error")).toBe(false);
+    const toolEvents = wire.filter(
+      (e) => e.event === "tool_call" || e.event === "tool_result",
+    );
+    expect(toolEvents.map((e) => e.event)).toEqual([
+      "tool_call",
+      "tool_result",
+    ]);
+    expect(toolEvents[0]?.data).toMatchObject({
+      tool: "search_knowledge",
+      phase: "started",
+      tier: "T0",
+    });
+    expect(JSON.stringify(toolEvents)).not.toContain("refund policy");
+    expect(JSON.stringify(toolEvents)).not.toContain("Refunds are allowed");
     const row = h.world.runs.get(runId)!.row;
     expect(row.status).toBe("done");
     expect(row.traces.length).toBeGreaterThan(0);
@@ -238,6 +260,9 @@ describe("conversation and run routes", () => {
     expect(events(await second.text()).at(-1)).toEqual(initial);
     expect(h.world.calls.llm).toBe(calls);
     expect(h.world.calls.embed).toBe(embeddingCalls);
+    expect(
+      h.world.audit.filter((a) => a.action.startsWith("agent.tool.")),
+    ).toHaveLength(2);
     expect(h.world.messages).toHaveLength(2);
     expect(
       (
@@ -454,5 +479,136 @@ describe("conversation and run routes", () => {
     expect(
       h.world.runs.get(response.headers.get("x-run-id")!)?.row.status,
     ).toBe("failed");
+  });
+});
+
+describe("conversation memory, history and verified-output streaming", () => {
+  it("feeds owned current-ACL turns as navigation, never as citable evidence", async () => {
+    const prompts: string[] = [];
+    const h = setup((req) => {
+      prompts.push(req.prompt);
+      return reply(req);
+    });
+    const id = await h.conversation();
+    await (await h.message(id)).text();
+    const before = prompts.length;
+    const res = await h.message(
+      id,
+      "followup",
+      {},
+      { content: "And how long does that last?" },
+    );
+    const wire = events(await res.text());
+    expect(wire.at(-1)).toMatchObject({
+      event: "done",
+      data: { abstained: false },
+    });
+    expect(
+      prompts
+        .slice(before)
+        .some(
+          (p) =>
+            p.includes("conversationNavigation") &&
+            p.includes("What is the refund policy?"),
+        ),
+    ).toBe(true);
+    const history = await h.app.request(
+      `http://api/v1/conversations/${id}/messages`,
+      { headers: await headers() },
+    );
+    expect(history.status).toBe(200);
+    expect(((await history.json()) as { turns: unknown[] }).turns).toHaveLength(
+      2,
+    );
+  });
+  it("omits revoked/version-changed turns from both history and future model input", async () => {
+    const prompts: string[] = [];
+    const h = setup((req) => {
+      prompts.push(req.prompt);
+      return reply(req);
+    });
+    const id = await h.conversation();
+    await (await h.message(id)).text();
+    h.world.chunks[0]!.contentHash = "changed-content";
+    const history = await h.app.request(
+      `http://api/v1/conversations/${id}/messages`,
+      { headers: await headers() },
+    );
+    expect(await history.json()).toEqual({ turns: [] });
+    const before = prompts.length;
+    await (
+      await h.message(id, "followup", {}, { content: "How long?" })
+    ).text();
+    expect(
+      prompts.slice(before).every((p) => !p.includes("conversationNavigation")),
+    ).toBe(true);
+  });
+  it("never uses another conversation's or actor's memory", async () => {
+    const prompts: string[] = [];
+    const h = setup((req) => {
+      prompts.push(req.prompt);
+      return reply(req);
+    });
+    const id = await h.conversation();
+    await (await h.message(id)).text();
+    const other = await h.conversation("other-conversation");
+    const before = prompts.length;
+    await (
+      await h.message(other, "other-message", {}, { content: "How long?" })
+    ).text();
+    expect(
+      prompts.slice(before).every((p) => !p.includes("conversationNavigation")),
+    ).toBe(true);
+    for (const identity of [
+      { userId: "someone-else", role: "admin" },
+      { tenantId: TENANT_B },
+    ]) {
+      const history = await h.app.request(
+        `http://api/v1/conversations/${id}/messages`,
+        { headers: await headers(identity) },
+      );
+      expect(history.status).toBe(404);
+    }
+  });
+  it("deletes only owned inactive conversations, including messages/runs", async () => {
+    const h = setup();
+    const id = await h.conversation();
+    await (await h.message(id)).text();
+    const denied = await h.app.request(`http://api/v1/conversations/${id}`, {
+      method: "DELETE",
+      headers: await headers({ userId: "other", role: "admin" }),
+    });
+    expect(denied.status).toBe(404);
+    expect(h.world.runs.size).toBe(1);
+    const deleted = await h.app.request(`http://api/v1/conversations/${id}`, {
+      method: "DELETE",
+      headers: await headers(),
+    });
+    expect(deleted.status).toBe(204);
+    expect(h.world.runs.size).toBe(0);
+    expect(h.world.messages).toHaveLength(0);
+    expect(h.world.audit.length).toBeGreaterThan(0); // append-only tool audit preserved
+    expect(
+      (
+        await h.app.request(`http://api/v1/conversations/${id}/messages`, {
+          headers: await headers(),
+        })
+      ).status,
+    ).toBe(404);
+  });
+  it("has identical verified token concatenation on keyed replay without redispatch", async () => {
+    const h = setup();
+    const id = await h.conversation();
+    const first = events(await (await h.message(id)).text());
+    const calls = h.world.calls.llm;
+    const replay = events(await (await h.message(id)).text());
+    const text = (wire: AgentStreamEvent[]) =>
+      wire
+        .filter((e) => e.event === "token")
+        .map((e) => (e.event === "token" ? e.data.text : ""))
+        .join("");
+    expect(text(first)).toBe(answer.answer);
+    expect(text(replay)).toBe(text(first));
+    expect(h.world.calls.llm).toBe(calls);
   });
 });

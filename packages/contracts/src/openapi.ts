@@ -1,8 +1,10 @@
+import { ReadOnlyToolCallSchema, AgentToolEventSchema } from "./tools.js";
 import {
   AgentRunSchema,
   AgentStreamEventSchema,
   ConversationCreateRequestSchema,
   ConversationSchema,
+  ConversationHistorySchema,
   MessageCreateRequestSchema,
 } from "./agent.js";
 import { zodToJsonSchema } from "zod-to-json-schema";
@@ -296,13 +298,66 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           },
         },
       },
+      "/v1/conversations/{conversationId}": {
+        delete: {
+          operationId: "deleteConversation",
+          summary:
+            "Delete owned inactive conversation and its message/run history",
+          description:
+            "Requires documents:read and exact actor ownership, including admins. Active leases conflict. Removes conversation, messages, runs and steps atomically; append-only usage and audit ledgers are preserved. No document deletion or provider operation is performed.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            {
+              name: "conversationId",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "204": { description: "Deleted" },
+            "400": { description: "Invalid ID", content: problem },
+            "401": { description: "Unauthorized", content: problem },
+            "403": { description: "Forbidden", content: problem },
+            "404": { description: "Not owned or absent", content: problem },
+            "409": { description: "Active run", content: problem },
+            "503": { description: "Unavailable", content: problem },
+          },
+        },
+      },
       "/v1/conversations/{conversationId}/messages": {
+        get: {
+          operationId: "getConversationHistory",
+          summary: "Read bounded current-authorized conversation turns",
+          description:
+            "Requires exact actor ownership. Returns completed evidence-bearing turns only, newest historyTurns bounded by policy (currently 24), in chronological order. Every transitive evidence stamp is reauthorized for current tenant, ACL, version, activity and quarantine. Revoked, missing-provenance and over-budget turns are omitted entirely. Failed/running/abstained turns are not a factual history. No-store; no shared plaintext cache.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            {
+              name: "conversationId",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "Authorized bounded history",
+              content: json(ConversationHistorySchema),
+            },
+            "400": { description: "Invalid ID", content: problem },
+            "401": { description: "Unauthorized", content: problem },
+            "403": { description: "Forbidden", content: problem },
+            "404": { description: "Not owned or absent", content: problem },
+            "503": { description: "Unavailable", content: problem },
+          },
+        },
         post: {
           operationId: "createConversationMessage",
           summary:
             "Persist a user turn and execute a buffered read-only agent run",
           description:
-            "Requires documents:read and conversation ownership (admins cannot bypass ownership). SSE emits status, citations, optional degraded, then done or error. No provisional token events are emitted. Each data field is JSON for the named event; see x-event-schema for the discriminated envelope. Answer content is released only after verification, metering and atomic final persistence. Replays reauthorize current evidence ACLs, content hashes and versions. Last-Event-ID resume is not supported: retry the POST with the original Idempotency-Key and body. Running/failed/expired keyed runs return 409, never restart; a new attempt needs a new key. Without a key, each request is a new run. Previous turns are persisted but are not yet model context.",
+            "Requires documents:read and conversation ownership (admins cannot bypass ownership). SSE emits status, summary-only tool_call/tool_result events, citations, optional degraded, verified token fragments, then done or error. Tool events contain no arguments or raw results. The router may propose an initial read-only catalog tool; metadata-only results may select another budgeted, schema/policy/audit-checked catalog call. Metadata is not citation evidence. Escalated or non-T0 calls fail closed; no approval-resume or side effects are available. No provisional token events are emitted. Each data field is JSON for the named event; see x-event-schema for the discriminated envelope. Answer content is released only after verification, metering and atomic final persistence. Replays reauthorize current evidence ACLs, content hashes and versions. Last-Event-ID resume is not supported: retry the POST with the original Idempotency-Key and body. Running/failed/expired keyed runs return 409, never restart; a new attempt needs a new key. Without a key, each request is a new run. Current-authorized prior turns provide bounded untrusted navigation context and an extractive rolling summary; only newly retrieved evidence can justify factual answers. Replays also reauthorize transitive memory dependencies.",
           security: [{ bearerAuth: [] }],
           parameters: [
             {
@@ -443,6 +498,10 @@ export function buildOpenApiDocument(): Record<string, unknown> {
       },
     },
     components: {
+      schemas: {
+        ReadOnlyToolCall: zodToJsonSchema(ReadOnlyToolCallSchema as never),
+        AgentToolEvent: zodToJsonSchema(AgentToolEventSchema as never),
+      },
       securitySchemes: {
         bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
       },

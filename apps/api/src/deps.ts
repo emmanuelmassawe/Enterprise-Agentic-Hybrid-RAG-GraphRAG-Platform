@@ -1,5 +1,6 @@
 import type {
   AgentPolicy,
+  HitlPolicy,
   GuardrailsPolicy,
   IngestionPolicy,
   PlansPolicy,
@@ -53,6 +54,7 @@ import type {
  */
 
 export interface ApiPolicies {
+  hitl: HitlPolicy;
   agent: AgentPolicy;
   guardrails: GuardrailsPolicy;
   retrieval: RetrievalPolicy;
@@ -120,12 +122,14 @@ export function loadPolicies(bundle: unknown = policies): ApiPolicies {
     "prices",
     "agent",
     "guardrails",
+    "hitl",
   ] as const;
   const missing = required.filter((name) => !doc[name]);
   if (missing.length > 0)
     throw new MissingConfigError(missing.map((m) => `policies.${m}`));
   return {
     agent: doc.agent as AgentPolicy,
+    hitl: doc.hitl as HitlPolicy,
     guardrails: doc.guardrails as GuardrailsPolicy,
     retrieval: doc.retrieval as RetrievalPolicy,
     // `ingestion.yaml` is bundled for the api Worker's upload caps/retry knobs;
@@ -233,6 +237,7 @@ export function createApiDeps(options: CreateDepsOptions): ApiDeps {
     overrides.backend ??
     createNeonBackend(env.DATABASE_URL ?? "", {
       lexicalAdapter: env.LEXICAL_ADAPTER ?? "tsvector",
+      annCandidateMultiplier: loaded.retrieval.annCandidateMultiplier,
       // Wiring the graph factory here rather than in `routes/search.ts` keeps the
       // per-tenant client construction inside the adapters layer (§18).
       ...(graphApi ? { graph: graphApi } : {}),

@@ -1,0 +1,4 @@
+# PDF xref records intentionally contain fixed-width trailing spaces.
+# Treat deterministic security-test artifacts as binary; review their generator
+# and SHA256/text provenance instead of applying text whitespace normalization.
+evals/redteam/pdfs/*.pdf binary

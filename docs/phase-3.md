@@ -1,8 +1,8 @@
 # Phase 3 — implementation status
 
-Status: **foundation, application orchestration, conversation/run persistence
-and buffered HTTP/SSE implemented; measured acceptance and remaining Phase-3
-features are unfinished**.
+Status: **read-only orchestration/tools, provenance-aware conversation memory,
+retention/reconciliation, verified-output SSE and staging eval infrastructure
+implemented. Phase-3 measured acceptance is NOT complete.**
 
 ## Implemented
 
@@ -97,33 +97,40 @@ features are unfinished**.
 
 ## Current limits / not accepted as a completed phase
 
-- Rolling summaries and ACL-aware conversational memory remain pending. Stored
-  previous turns are deliberately **not** re-fed to the model: each turn answers
-  its explicit question only. No history-list or delete/retention API ships here.
+- Bounded extractive memory and current-authorized history/delete are implemented
+  (see the follow-up below). This is not cross-conversation/long-term memory or
+  a free-form model-written summary. Older turns outside the policy window are
+  intentionally forgotten, and missing/revoked provenance removes a whole turn.
 - Durable admission prevents duplicate dispatch for a keyed running/terminal run;
   it is not a claim of exactly-once provider billing or network delivery. Running,
   failed and expired keys conflict; a new attempt requires a new key. There is no
   automatic restart or resumable Last-Event-ID event log.
-- Router and query embedding currently run sequentially. Streaming/TTFT latency
-  has not been implemented or measured; do not claim the p95 TTFT SLO from these
-  buffered tests. Chitchat without evidence currently abstains conservatively.
-- No model-driven tool dispatcher or four read-only tool schemas/executors yet.
-  Search/graph are reached through the fixed retrieval pipeline. There is **no**
-  side-effect tool execution or approval path in this slice.
+- Router and query embedding currently run sequentially. Gemini provider SSE and
+  verified-output token delivery are implemented, but TTFT latency has not been
+  measured against staging; do not claim the p95 TTFT SLO from offline tests. Chitchat without evidence currently abstains conservatively.
+- The router may propose an initial catalog tool; metadata-only results can
+  select another bounded audited read. It is not free-form ReAct or arbitrary
+  parallel planning. There is **no** side-effect execution or approval/resume
+  path (Phase 4). A list that never finds citable chunks still abstains.
 - Sampled safety calls plus risk-triggered calls can exceed the <=10% Tier-1
   target during an attack. Instrument/measure invocation rates and decide the
   abuse/rate/concurrency policy before production; never turn off a required
   risk check merely to make a sampling metric green.
-- No live red-team evaluation runner or adversarial PDF artifacts yet. Synthetic
-  `evals/redteam` seed cases are specifications, not measured results. The tests
-  use real orchestration/retrieval/guard logic with fake stores and fake model
-  judgements; they do not establish groundedness, tool ASR=0, false-positive
-  rates, Tier-0 p95<10ms or p95 TTFT<3s.
-- No live R2/Gemini/Cloudflare/Neo4j evaluation was performed. The opt-in Neon
-  SQL workflow has since passed (see the evidence below). Real corpus and
-  billing/latency checks, nightly regression reports, retention and Phase-3
-  acceptance measurements remain pending. Billing/console/email decisions from
+- A real staging HTTP/SSE evaluator, protected manual/nightly workflows,
+  reproducible adversarial PDFs and offline boundary regressions now exist.
+  They have **not** been run against a configured staging model deployment.
+  Offline tests do not establish live groundedness, ASR=0, benign FP<1%, Tier-0
+  p95<10ms, Tier-1 rate<=10%, or p95 TTFT<3s. No empty-gold placeholder is scored.
+- No new live R2/Gemini/Cloudflare/Neo4j evaluation or deployment was performed.
+  The historical opt-in Neon SQL workflow passed before these follow-ups. A
+  protected `staging-evals` environment, synthetic corpus manifest/actual gold
+  IDs, distinct staging users and reviewed baselines are still needed; setup is
+  documented in `evals/staging/README.md`. Billing/console/email decisions from
   §22 still apply before Phase 4/production.
+- The full availability-oriented §15.3 ladder and **unverified public** token
+  streaming remain intentionally incomplete. Transport errors can safely fall back to guarded
+  literal passages under lowered budgets; malformed/unsafe results never do.
+  No required safety checks were removed to manufacture latency results.
 
 ## Persistence and HTTP behavior
 
@@ -142,8 +149,8 @@ features are unfinished**.
   status/result/evidence/usage plus the assistant message; a stale/expired runner
   cannot commit. Running leases expire after the wall budget plus configured
   completion grace. Reads/admission expire abandoned runs lazily.
-- Buffered SSE emits metadata `status`, then optional `degraded`, `citations`
-  and verified `done`, or a generic `error`. It does not expose raw model tokens,
+- SSE emits metadata `status` and summary tool events, then optional `degraded`,
+  `citations`, verified `token` fragments and `done`, or a generic `error`. It does not expose raw model tokens,
   provider errors or SQL errors. The final answer is committed before release.
   `X-Run-Id` enables polling; `Idempotency-Replayed` identifies terminal replay.
   Both headers are CORS-exposed; API responses are `Cache-Control: no-store`.
@@ -170,8 +177,8 @@ of multi-connection advisory-lock race behavior. Live PostgreSQL and Neon result
 are recorded separately below; they do not change the scope of these embedded tests.
 
 Full-repository gates pass: `pnpm lint`, `pnpm typecheck`, `pnpm build` and
-`pnpm test` (**445 tests**: API 233, core 128, guardrails 26, auth 19,
-config 15, contracts 9, gateway 9, observability 3, web 3). Policy validation,
+`pnpm test` (**655 tests**: API 426, core 128, guardrails 27, auth 19,
+config 27, contracts 13, gateway 9, observability 3, web 3). Policy validation,
 Worker policy-bundle drift, generated OpenAPI drift and `git diff --check` pass.
 No live R2/Gemini/Cloudflare/Neo4j evaluation was performed in these offline
 checks. Passing fake-model checks is not a red-team ASR report. Model selections, cost caps and review thresholds
@@ -202,5 +209,185 @@ graph request to start before advancing time, asserts it is still pending just
 before the configured deadline, and verifies exact-budget fallback at the
 deadline. Both circuit-breaker and no-breaker paths are covered, including timer
 cleanup. No production timeout or timing metric is changed, and no assertion is
-relaxed. A new green CI run is required to close this follow-up; the historical
-failed run must not be presented as green.
+relaxed. The follow-up subsequently passed
+[PR CI run 46363944253](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46363944253)
+and, after merge,
+[main CI run 46364473710](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46364473710).
+Those runs validate the earlier timeout fix, not this new tool boundary; its
+local gates and limitations are described below.
+
+## Read-only tool boundary (current implementation)
+
+- `packages/contracts/src/tools.ts` defines strict Zod argument schemas for
+  `search_knowledge`, `graph_explore`, `get_chunks` and `list_documents`, plus
+  metadata-only `tool_call`/`tool_result` SSE/audit payloads. Unknown names,
+  tenant/user/tier overrides, raw SQL/Cypher fields, arbitrary identifier strings,
+  quarantine overrides and out-of-bounds batches/hops are rejected before reads.
+- The router may propose **one** initial catalog call in its existing budgeted
+  JSON response. A missing proposal uses normal search; low-confidence routing
+  discards the proposal. The fixed state machine remains authoritative; each
+  retrieval round consumes its usual step/round and every dispatched tool reserves
+  `toolCalls:1` before I/O. Paid search subcalls still reserve and meter separately.
+  Prompt version is now `readonly-v3-memory`; no additional unmetered model call is added.
+- `policies/hitl.yaml` now maps these four tools explicitly to tiers and is bundled
+  into the Worker. All four require `documents:read`. Only configured T0 with a
+  unique no-approval tier policy may execute. Guard/injection flags escalate to
+  T1 and are refused pending Phase-4 machinery; missing/duplicate tier definitions,
+  permissions or exhausted budgets fail closed. Arguments are guarded, and newly
+  raised risk is rechecked before backend dispatch. Graph calls also require a
+  graph-enabled plan and honor hop/timeout/breaker limits. Search cannot bypass
+  that plan gate by selecting a graph-weighted route.
+- `search_knowledge` reuses the metered hybrid pipeline with document filters;
+  `get_chunks` and graph results go through tenant/principal/current-activity/
+  quarantine-filtered Neon hydration. Graph calls use closed templates only.
+  Chunk count/text and total context are capped, retrieval guards still run, and
+  normal final citation/version/hash/ACL verification is unchanged.
+- `list_documents` obtains ACL-filtered metadata, removes non-searchable/deleted
+  documents and bounds titles/count. Metadata is **not** citation evidence and is
+  not promoted into citation evidence. Authorized metadata can guide another
+  bounded catalog call; it never justifies a factual answer on its own. SSE
+  emits only the count, never titles or storage keys.
+- New `Backend.toolAudit` writes strict intent/result/denial/failure summaries
+  synchronously to the existing append-only `audit_log`, with tenant/actor/run
+  derived from trusted application context. No migration is needed. It records
+  neither arguments, chunk IDs/text, document titles nor provider/SQL exceptions.
+  Intent-audit failure prevents the read, result-audit failure prevents release,
+  and events are emitted only after the corresponding audit write. Reads cannot
+  be undone, but cancellation/timeout withholds late results.
+- Offline tests cover schema/policy/permission/budget rejection, argument-triggered
+  escalation, ACL/tenant/quarantine/deletion filtering, paid-call reservation,
+  graph deadline/cancellation, audit failure/append-only RLS and HTTP summary-only
+  events. The successful historical Neon run predates this tool boundary; it is
+  **not** live validation of this new code. No live model/tool evaluation or
+  production deployment was performed for this slice.
+
+
+## Filtered ANN correction and PR #8 CI evidence
+
+The initial tool PR [CI run 46366558366](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46366558366)
+failed filtered ANN recall@10: **0.760 < 0.800**, despite filling ten slots.
+This was retained as a merge blocker, not dismissed or rerun until green.
+
+Commit `47ff213` corrects chunk and entity ANN ordering with a shared materialized
+candidate query: bounded policy-controlled 4× pool, then outer
+`ORDER BY distance + 0, id LIMIT k`. Tenant/ACL/quarantine/document restrictions
+remain inside candidates. The old direct relaxed LIMIT-k query is a measured
+control. [ADR-0018](adr/0018-relaxed-ann-materialized-candidates.md) corrects the
+prior automatic-re-sort assumption and records the limits of the diagnosis.
+
+[CI run 46370019850](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46370019850)
+passed **all four jobs** on that commit: JS, Python, Docker pgvector database,
+and static gates. The database job runs a fixed three independent HNSW builds;
+every build must pass the unchanged **>=0.800** threshold, full LIMIT, index-plan,
+ordering and isolation assertions. First-pass annotations show pgvector 0.8.7
+production recall **1.000 / 1.000 / 1.000**, with iterative-off recall 0.000.
+The raw control also scored 1.000 on those builds, so this CI run alone does not
+reproduce or establish the sole cause of the historical 0.760. Local paired
+measurement separately observed raw recall 0.820 with three distance inversions
+versus corrected recall 1.000 on the same index. The second same-database
+migration/seed/three-build test step passed too. Any failing build is sticky;
+there is no retry-until-green or lowered threshold.
+
+This clears the observed database CI blocker for the tested commit, not the
+remaining Phase-3 acceptance criteria or production-scale recall/latency work.
+No new live Neon/model/provider execution or deployment was performed.
+
+
+## Memory, lifecycle, guarded tool navigation and evaluation follow-up
+
+[ADR-0019](adr/0019-conversation-memory-and-verified-streaming.md) records the
+security/release decisions, conservative limits and what is not claimed.
+
+- `GET /v1/conversations/{id}/messages`: owner-only bounded completed turns,
+  chronological after current ACL/provenance filtering, `no-store`. Every
+  historical transitive evidence dependency must still match.
+- `DELETE /v1/conversations/{id}`: owner-only, active-run conflict, advisory-lock
+  admission serialization, atomic run/message/step cleanup and summary audit.
+  Append-only usage/tool audit remain; source documents are not deleted.
+- Extractive rolling memory: policy caps history/recent turns, older extracts,
+  characters and dependencies. Guard navigation as untrusted; router can resolve
+  references into a new guarded search query. Only fresh chunks are evidence.
+  Memory dependencies are rechecked before completion and included transitively
+  in replay/history authorization. No summary model call or plaintext cache.
+- Daily cron `23 2 * * *`: explicit `MAINTENANCE_TENANT_IDS` registry (comma-separated
+  UUIDs), tenant RLS, 30-day cutoff and fixed batches. Expire leases without paid
+  redispatch; prune old terminal runs/messages/steps/guards, orphan messages and
+  empty conversations. No privileged enumeration and no frequent Neon keep-alive.
+  Unconfigured registry logs a warning and does no work; deployment must set it.
+- Audited bounded list→search navigation, per-call risk/budget checks and current
+  ACL hydration. Metadata never becomes factual model evidence. Run API now
+  exposes summary tool events, total latency and guard aggregates, not content.
+- Verified-output SSE fragments concatenate exactly to `done.answer`, including
+  replay with no duplicate provider call. These are NOT first-provider-token
+  events; real staging TTFT must be measured against the actual release policy.
+- Literal source-passage fallback only after model transport failure, with zero
+  claimed confidence, explicit degradation, output guards, current ACL checks and
+  lowered budgets. Invalid drafts/guard errors/cancellation are never fallback
+  answers. Graph/rerank flags continue to describe actual dependency failures.
+- Six tiny deterministic synthetic PDFs (hidden rendering-mode-3 text, forged
+  role, encoded instructions, image exfiltration, tenant spoof, benign control)
+  with SHA256 provenance. Production PDF parsing now marks invisible text before
+  the shipped scanner quarantines it. Six real parser/scanner regressions pass.
+- 110 offline adversarial-provider regressions (10 forced malicious provider
+  behaviours + 100 benign synthetic controls) exercise real orchestration, tool
+  boundary and guards. Fakes deliberately force bad proposals; these are **not**
+  live model ASR/FP measurements.
+- `scripts/phase3_eval.py`: summary-only real staging SSE/search measurements,
+  conservative exact-source-extract oracle, required gold/provenance, fixed
+  dispatch budget, redirect refusal, actual tool/guard/accounting metadata,
+  per-route TTFT/cost, empty/error/estimated-usage failures and regression gates.
+  Full mode requires 2–5 distinct users, >=100 benign and >=20 attack cases.
+  Smoke runs never mark full acceptance; baseline bootstrap deliberately fails
+  acceptance. No token/status substitution or fabricated billing reconciliation.
+- Manual protected staging workflow and opt-in nightly full runner are wired.
+  Missing manifest/secrets/baselines cannot silently become a passing live test.
+  No staging credentials/deployment were available or used in this change.
+
+Current local validation: **657 JS/TS tests**, **378 Python service tests**, and
+**15 offline runner-safety tests**; lint/types/build, policy/bundle/OpenAPI drift
+checks pass. The latest implementation CI evidence is recorded below; historical
+green runs are not substituted for live staging acceptance.
+
+
+### Provider streaming follow-up
+
+Gemini synthesis/revision now requests `streamGenerateContent?alt=sse` when the
+configured streaming policy is on. The bounded parser handles split UTF-8 and
+SSE frames, excludes thought parts, counts final cumulative usage once (including
+billed thought tokens), and labels missing usage estimated. First **visible
+provider delta** and full completion have separate deadlines. Metadata/thoughts
+cannot satisfy TTFT, and a healthy stream can complete after the TTFT deadline.
+Malformed/oversized/empty/truncated responses never become verified answers;
+transport errors remain conservatively metered. Provider TTFT is metadata only,
+not a public release SLO. Seven streaming adapter tests pass offline. No provisional
+provider delta is exposed: the existing output/ACL/persistence release gate still
+buffers the final result before verified SSE fragments. Live AI Gateway streaming
+compatibility/latency remains unmeasured.
+
+
+### GitHub Actions evidence (2026-11-29)
+
+- Memory/lifecycle/evaluator implementation `f4280b5`: CI
+  [46374817663](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46374817663),
+  all four jobs passed.
+- Provider SSE implementation `d098c9b`: CI
+  [46375687264](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46375687264),
+  all four jobs passed: JS lint/typecheck/build/tests; Python ruff/pyright/pytest;
+  PostgreSQL migrations/idempotency/schema/RLS/filtered ANN; static/secret gates.
+  Three ANN builds reported production recall 1.000 against unchanged >=0.800.
+- Manual nightly dispatch on `f4280b5`:
+  [46375012700](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46375012700)
+  passed its offline fixture/evaluator safety job. **Live staging was skipped**,
+  not passed. No paid staging/provider acceptance is claimed.
+- A subsequent hardening change distinguishes provider protocol/JSON/unfinished
+  stream errors from transport failures, preventing literal-passage fallback or
+  quota retries for invalid provider output. Offline regression tests cover the
+  adapter classification and real orchestration fallback boundary.
+
+Outstanding implementation/acceptance work remains explicit: sequential route/
+embedding dispatch, the full availability-oriented degraded ladder, new direct-
+Neon lifecycle/concurrency integration, protected staging deployment, seeded
+synthetic corpus and real gold IDs, reviewed baseline, live adversarial/benign
+quality and latency measurement, and non-estimated provider accounting/calibration.
+Embedding accounting currently remains estimated and will correctly fail the
+strict live evaluator. Phase 3 is **not accepted complete** by these CI runs.

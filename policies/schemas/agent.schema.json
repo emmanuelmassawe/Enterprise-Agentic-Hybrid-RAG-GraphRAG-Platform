@@ -16,7 +16,9 @@
     "review",
     "latency",
     "execution",
-    "safety"
+    "safety",
+    "retention",
+    "fallback"
   ],
   "additionalProperties": false,
   "properties": {
@@ -227,7 +229,14 @@
         "maxDepth",
         "summaryModel",
         "maxConcurrentRuns",
-        "completionGraceMs"
+        "completionGraceMs",
+        "historyTurns",
+        "recentTurns",
+        "memoryChars",
+        "summaryChars",
+        "turnChars",
+        "maxMemoryEvidence",
+        "streamChunkChars"
       ],
       "additionalProperties": false,
       "properties": {
@@ -252,6 +261,41 @@
           "type": "integer",
           "minimum": 1000,
           "maximum": 60000
+        },
+        "historyTurns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "recentTurns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "memoryChars": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 12000
+        },
+        "summaryChars": {
+          "type": "integer",
+          "minimum": 128,
+          "maximum": 4000
+        },
+        "turnChars": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 2000
+        },
+        "maxMemoryEvidence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "streamChunkChars": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 1024
         }
       }
     },
@@ -402,6 +446,48 @@
         "maxOutputTokens": {
           "type": "integer",
           "minimum": 1
+        }
+      }
+    },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["days", "batchSize", "maxBatches"],
+      "properties": {
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        },
+        "batchSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "maxBatches": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    },
+    "fallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "maxPassages", "maxChars"],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "maxPassages": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "maxChars": {
+          "type": "integer",
+          "minimum": 128,
+          "maximum": 4000
         }
       }
     }

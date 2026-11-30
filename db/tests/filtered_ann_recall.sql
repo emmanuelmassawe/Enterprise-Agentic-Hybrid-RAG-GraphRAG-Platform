@@ -7,7 +7,10 @@
 --      AND d.deleted_at IS NULL AND (d.visibility = 'tenant' OR EXISTS (…acl…))
 --    ORDER BY c.embedding <=> $q::halfvec LIMIT $k
 --
--- with `hnsw.iterative_scan = relaxed_order` set inside the same transaction.
+-- This is the inner candidate query, now overfetched by annCandidateMultiplier.
+-- A MATERIALIZED CTE and outer ORDER BY distance + 0, id restore order before
+-- the final LIMIT k. `hnsw.iterative_scan = relaxed_order` is still transaction-local.
+-- The old uncorrected LIMIT-k is retained as a diagnostic control (ADR-0018).
 -- pgvector applies filters AFTER the index scan, so with the default
 -- `hnsw.ef_search = 40` a predicate matching ~10% of the table can leave the
 -- LIMIT unfilled. The corpus makes that bite: tenant D owns 1800 rows that are
@@ -59,11 +62,17 @@ DECLARE
   clusters   constant int  := 20;
   k          constant int  := 10;
   query_runs constant int  := 5;
+  candidate_multiplier constant int := 4; -- pinned to retrieval policy by ann.test.ts
   dims       constant int  := 768;  -- §6.1 halfvec(768)
 
   failures   text[]   := '{}';
   principals text[]   := ARRAY['user:' || user_c::text, 'role:admin'];
   ann_sql    text;
+  raw_sql    text;
+  ann_raw    uuid[];
+  recall_raw numeric := 0;
+  raw_inversions int := 0;
+  inversions int;
   plan_text  text;
   vec        text;
   ext        text;
@@ -115,8 +124,8 @@ BEGIN
       current_user, n, expected_c;
   END IF;
 
-  -- 3. The production query shape, verbatim (same joins, same predicates).
-  ann_sql := $q$
+  -- 3. Inner production index query. Keep every authorization predicate here.
+  raw_sql := $q$
     SELECT c.id
       FROM chunks c
       JOIN documents d ON d.id = c.document_id AND d.tenant_id = c.tenant_id
@@ -124,6 +133,7 @@ BEGIN
        AND c.is_active
        AND c.embedding IS NOT NULL
        AND d.deleted_at IS NULL
+       AND NOT ('injection_suspected' = ANY(c.flags))
        AND (d.visibility = 'tenant'
             OR EXISTS (SELECT 1 FROM document_acl a
                         WHERE a.document_id = d.id
@@ -132,6 +142,13 @@ BEGIN
      ORDER BY c.embedding <=> $3::halfvec
      LIMIT $4
   $q$;
+  -- Relaxed scans do NOT guarantee distance order. Overfetch only a bounded
+  -- pool, materialize it, and re-sort BEFORE cutting to k (ADR-0018).
+  ann_sql := 'WITH relaxed_candidates AS MATERIALIZED (' ||
+    replace(replace(raw_sql, 'SELECT c.id',
+      'SELECT c.id, c.embedding <=> $3::halfvec AS distance'),
+      'LIMIT $4', format('LIMIT ($4 * %s)', candidate_multiplier)) ||
+    ') SELECT id FROM relaxed_candidates ORDER BY distance + 0, id LIMIT $4';
 
   FOR run IN 1..query_runs LOOP
     cluster := 1 + ((run * 7) % clusters);
@@ -183,6 +200,31 @@ BEGIN
       ann_on := ann_on || rec.id;
     END LOOP;
 
+    -- Uncorrected relaxed LIMIT-k control on THIS SAME index, not a new build.
+    ann_raw := '{}'::uuid[];
+    FOR rec IN EXECUTE raw_sql USING tenant_c, principals, vec, k LOOP
+      ann_raw := ann_raw || rec.id;
+    END LOOP;
+    SELECT count(*) INTO overlap
+      FROM unnest(ann_raw) a(id) JOIN unnest(exact_ids) e(id) ON a.id = e.id;
+    recall_raw := recall_raw + (overlap::numeric / k);
+    SELECT count(*) INTO inversions FROM (
+      SELECT c.embedding <=> vec::halfvec AS distance,
+             lag(c.embedding <=> vec::halfvec) OVER (ORDER BY a.ord) AS previous
+      FROM unnest(ann_raw) WITH ORDINALITY a(id, ord)
+      JOIN chunks c ON c.id = a.id
+    ) ordered WHERE distance < previous;
+    raw_inversions := raw_inversions + inversions;
+    SELECT count(*) INTO inversions FROM (
+      SELECT c.embedding <=> vec::halfvec AS distance,
+             lag(c.embedding <=> vec::halfvec) OVER (ORDER BY a.ord) AS previous
+      FROM unnest(ann_on) WITH ORDINALITY a(id, ord)
+      JOIN chunks c ON c.id = a.id
+    ) ordered WHERE distance < previous;
+    IF inversions <> 0 THEN
+      failures := failures || format('query %s: corrected ANN result is not distance-ordered', run);
+    END IF;
+
     -- The plan must be the index path, or these numbers mean nothing.
     IF run = 1 THEN
       plan_text := '';
@@ -227,7 +269,7 @@ BEGIN
     --     tenant D — the one session in which a leaked id would be visible.
     PERFORM set_config('app.tenant_id', tenant_d::text, false);
     SELECT count(*) INTO leaked FROM chunks
-     WHERE id = ANY(ann_on) OR id = ANY(ann_off) OR id = ANY(ann_mem);
+     WHERE id = ANY(ann_on) OR id = ANY(ann_off) OR id = ANY(ann_mem) OR id = ANY(ann_raw);
     IF leaked <> 0 THEN
       failures := failures || format('query %s: %s tenant-D chunk ids came back through the ANN index path',
         run, leaked);
@@ -236,6 +278,7 @@ BEGIN
   END LOOP;
 
   recall_on  := recall_on  / query_runs;
+  recall_raw := recall_raw / query_runs;
   recall_off := recall_off / query_runs;
   recall_mem := recall_mem / query_runs;
 
@@ -272,6 +315,9 @@ BEGIN
     k, query_runs, expected_c, ext, round(recall_off, 3),
     round(rows_off::numeric / query_runs, 1), round(recall_mem, 3),
     round(rows_mem::numeric / query_runs, 1), round(recall_on, 3);
+
+  RAISE NOTICE 'filtered ANN raw relaxed LIMIT-k control: recall = %, distance inversions = %; corrected candidate multiplier = % (threshold unchanged: >= 0.800)',
+    round(recall_raw, 3), raw_inversions, candidate_multiplier;
 
   IF cardinality(failures) > 0 THEN
     RAISE EXCEPTION 'FILTERED ANN RECALL FAILED: %', array_to_string(failures, ' | ');

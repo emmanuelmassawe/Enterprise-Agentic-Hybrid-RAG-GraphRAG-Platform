@@ -7,6 +7,9 @@ import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import pg from "pg";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createNeonMaintenanceFactory } from "./maintenance.js";
+import { withTenant } from "../tenant.js";
+import { createNeonToolAuditFactory } from "./tool-audit.js";
 import { createNeonConversationStoreFactory } from "./conversations.js";
 import type { Database } from "../schema.js";
 import type { ConversationStore, TenantScope } from "../../../ports/index.js";
@@ -273,6 +276,50 @@ describe("Neon conversation SQL on embedded PostgreSQL", () => {
       code: "conflict",
     });
   });
+  it("persists strict metadata-only tool audit with tenant RLS and append-only grants", async () => {
+    const audit = createNeonToolAuditFactory(db).forTenant(scope);
+    const event = {
+      callIndex: 0,
+      tool: "get_chunks" as const,
+      phase: "started" as const,
+      tier: "T0" as const,
+      reason: "ok" as const,
+      resultCount: 0,
+    };
+    await audit.record(RUN, event);
+    await expect(
+      audit.record(RUN, {
+        ...event,
+        arguments: "private payload",
+      } as typeof event),
+    ).rejects.toBeDefined();
+    await db.transaction().execute(async (tx) => {
+      await sql`select set_config('app.tenant_id', ${A}, true)`.execute(tx);
+      const rows = await sql<{
+        meta: unknown;
+        actor: string;
+      }>`select meta, actor from audit_log where target_id = ${RUN}`.execute(
+        tx,
+      );
+      expect(rows.rows).toEqual([{ meta: event, actor: scope.userId }]);
+    });
+    await db.transaction().execute(async (tx) => {
+      await sql`select set_config('app.tenant_id', ${B}, true)`.execute(tx);
+      expect(
+        (
+          await sql`select meta from audit_log where target_id = ${RUN}`.execute(
+            tx,
+          )
+        ).rows,
+      ).toEqual([]);
+    });
+    await expect(
+      db.transaction().execute(async (tx) => {
+        await sql`select set_config('app.tenant_id', ${A}, true)`.execute(tx);
+        await sql`delete from audit_log where target_id = ${RUN}`.execute(tx);
+      }),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
   it("rolls back the terminal update if assistant-message insertion fails", async () => {
     await store.create({
       id: CONV,
@@ -320,5 +367,157 @@ describe("Neon conversation SQL on embedded PostgreSQL", () => {
         })
       ).created,
     ).toBe(true);
+  });
+  it("reads bounded completed owned history and never another actor/tenant's turns", async () => {
+    await store.create({
+      id: CONV,
+      title: "History",
+      requestSha256: "a".repeat(64),
+    });
+    await store.begin(admission);
+    expect(await store.history(CONV, 24)).toEqual([]);
+    await store.complete({
+      ...completion,
+      answer: {
+        ...answer,
+        answer: "A grounded answer",
+        abstained: false,
+        confidence: 0.9,
+      },
+    });
+    const turns = await store.history(CONV, 24);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.question).toBe("question");
+    const other = createNeonConversationStoreFactory(db).forTenant({
+      ...scope,
+      userId: "aaaaaaaa-0000-4000-8000-000000000002",
+    });
+    await expect(other.history(CONV, 24)).rejects.toMatchObject({
+      code: "not_found",
+    });
+    const cross = createNeonConversationStoreFactory(db).forTenant({
+      ...scope,
+      tenantId: B,
+    });
+    await expect(cross.history(CONV, 24)).rejects.toMatchObject({
+      code: "not_found",
+    });
+    await expect(store.history(CONV, 201)).rejects.toMatchObject({
+      code: "validation_failed",
+    });
+  });
+  it("fences conversation deletion against active runs and cascades only owned content", async () => {
+    await store.create({
+      id: CONV,
+      title: "Delete",
+      requestSha256: "a".repeat(64),
+    });
+    await store.begin(admission);
+    await expect(store.delete(CONV)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    const other = createNeonConversationStoreFactory(db).forTenant({
+      ...scope,
+      userId: "aaaaaaaa-0000-4000-8000-000000000002",
+    });
+    await expect(other.delete(CONV)).rejects.toMatchObject({
+      code: "not_found",
+    });
+    await store.complete(completion);
+    await store.delete(CONV);
+    expect(await store.get(CONV)).toBe(null);
+    expect(await store.getRun(RUN)).toBe(null);
+    const messages = await withTenant(db, A, (tx) =>
+      sql`select id from messages where conversation_id = ${CONV}::uuid`.execute(
+        tx,
+      ),
+    );
+    expect(messages.rows).toHaveLength(0);
+  });
+  it("sweeps expired leases and old metadata without touching append-only billing or another tenant", async () => {
+    await store.create({
+      id: CONV,
+      title: "Old",
+      requestSha256: "a".repeat(64),
+    });
+    await store.begin(admission);
+    await withTenant(db, A, async (tx) => {
+      await sql`update agent_runs set lease_expires_at = clock_timestamp() - interval '1 second', created_at = clock_timestamp() - interval '31 days' where id = ${RUN}::uuid`.execute(
+        tx,
+      );
+      await sql`update conversations set created_at = clock_timestamp() - interval '31 days' where id = ${CONV}::uuid`.execute(
+        tx,
+      );
+      await sql`insert into guardrail_events (tenant_id, run_id, stage, guard_id, verdict, at) values (${A}, ${RUN}::uuid, 'input', 'test', 'allow', clock_timestamp() - interval '31 days')`.execute(
+        tx,
+      );
+    });
+    const tenantB = await withTenant(db, B, (tx) =>
+      sql`select id from usage_events`.execute(tx),
+    );
+    const billing = await withTenant(db, A, (tx) =>
+      sql`select id from usage_events`.execute(tx),
+    );
+    const sweep = createNeonMaintenanceFactory(db).forTenant(scope);
+    const result = await sweep.sweep({
+      before: new Date(Date.now() - 30 * 86400000).toISOString(),
+      batchSize: 10,
+    });
+    expect(result).toEqual({
+      expired: 1,
+      runs: 1,
+      messages: 1,
+      guards: 1,
+      conversations: 1,
+    });
+    expect(await store.getRun(RUN)).toBe(null);
+    expect(
+      (
+        await withTenant(db, A, (tx) =>
+          sql`select id from usage_events`.execute(tx),
+        )
+      ).rows,
+    ).toEqual(billing.rows);
+    expect(
+      (
+        await withTenant(db, B, (tx) =>
+          sql`select id from usage_events`.execute(tx),
+        )
+      ).rows,
+    ).toEqual(tenantB.rows);
+    expect(
+      await sweep.sweep({
+        before: new Date(Date.now() - 30 * 86400000).toISOString(),
+        batchSize: 10,
+      }),
+    ).toEqual({
+      expired: 0,
+      runs: 0,
+      messages: 0,
+      guards: 0,
+      conversations: 0,
+    });
+  });
+  it("retains live leases and rejects invalid maintenance fanout", async () => {
+    await store.create({
+      id: CONV,
+      title: "Live",
+      requestSha256: "a".repeat(64),
+    });
+    await store.begin(admission);
+    await withTenant(db, A, (tx) =>
+      sql`update agent_runs set created_at = clock_timestamp() - interval '31 days' where id = ${RUN}::uuid`.execute(
+        tx,
+      ),
+    );
+    const sweep = createNeonMaintenanceFactory(db).forTenant(scope);
+    expect(
+      (await sweep.sweep({ before: new Date().toISOString(), batchSize: 1 }))
+        .runs,
+    ).toBe(0);
+    expect((await store.getRun(RUN))?.status).toBe("running");
+    await expect(
+      sweep.sweep({ before: new Date().toISOString(), batchSize: 1001 }),
+    ).rejects.toThrow("invalid_maintenance_budget");
   });
 });

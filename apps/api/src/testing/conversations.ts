@@ -135,6 +135,9 @@ export class FakeConversationStore implements ConversationStore {
       ).toISOString(),
       errorCode: null,
       traces: [],
+      toolEvents: [],
+      guardStats: { tier0Ms: 0, tier1Invoked: false },
+      latencyMs: null,
       usage: {
         llmCalls: 0,
         tokensIn: 0,
@@ -162,6 +165,67 @@ export class FakeConversationStore implements ConversationStore {
     });
     return { created: true, run: structuredClone(run) };
   }
+  async history(conversationId: string, limit: number) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
+      throw new ConversationError("validation_failed");
+    if (!this.conversation(conversationId))
+      throw new ConversationError("not_found");
+    return [...this.world.runs.values()]
+      .filter(
+        (r) =>
+          this.owns(r) &&
+          r.row.conversationId === conversationId &&
+          r.row.status === "done" &&
+          r.row.result,
+      )
+      .sort(
+        (a, b) =>
+          b.row.createdAt.localeCompare(a.row.createdAt) ||
+          b.row.id.localeCompare(a.row.id),
+      )
+      .slice(0, limit)
+      .map((r) => ({
+        runId: r.row.id,
+        createdAt: r.row.createdAt,
+        question:
+          this.world.messages.find(
+            (m) => m.runId === r.row.id && m.role === "user",
+          )?.content ?? "",
+        answer: structuredClone(r.row.result!),
+        evidenceState: structuredClone(r.row.evidenceState),
+      }));
+  }
+  async delete(conversationId: string) {
+    if (!this.conversation(conversationId))
+      throw new ConversationError("not_found");
+    this.expire();
+    if (
+      [...this.world.runs.values()].some(
+        (r) =>
+          this.owns(r) &&
+          r.row.conversationId === conversationId &&
+          r.row.status === "running",
+      )
+    )
+      throw new ConversationError("conflict");
+    for (const [id, r] of this.world.runs)
+      if (this.owns(r) && r.row.conversationId === conversationId)
+        this.world.runs.delete(id);
+    this.world.messages = this.world.messages.filter(
+      (m) =>
+        m.tenantId !== this.scope.tenantId ||
+        m.conversationId !== conversationId,
+    );
+    this.world.audit.push({
+      tenantId: this.scope.tenantId,
+      actor: this.scope.userId,
+      action: "conversation.delete",
+      targetType: "conversation",
+      targetId: conversationId,
+      meta: {},
+    });
+    this.world.conversations.delete(conversationId);
+  }
   async getRun(id: string) {
     this.expire();
     return structuredClone(this.run(id));
@@ -182,11 +246,22 @@ export class FakeConversationStore implements ConversationStore {
       throw new ConversationError("conflict", id);
     run.traces.push(structuredClone(step));
   }
+  async recordToolEvent(
+    id: string,
+    event: Parameters<ConversationStore["recordToolEvent"]>[1],
+  ) {
+    const run = this.running(id);
+    if (run.toolEvents.length >= 64)
+      throw new ConversationError("conflict", id);
+    run.toolEvents.push(structuredClone(event));
+  }
   async complete(input: Parameters<ConversationStore["complete"]>[0]) {
     const run = this.running(input.runId);
     if (this.world.messages.some((m) => m.id === input.assistantMessageId))
       throw new ConversationError("conflict", run.id);
     Object.assign(run, {
+      guardStats: input.guardStats ?? { tier0Ms: 0, tier1Invoked: false },
+      latencyMs: input.latencyMs,
       status: input.answer.abstained ? "abstained" : "done",
       route: input.answer.route,
       result: structuredClone(input.answer),

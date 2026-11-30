@@ -5,6 +5,7 @@
   "required": [
     "version",
     "vectorK",
+    "annCandidateMultiplier",
     "bm25K",
     "graphK",
     "rrfK",
@@ -26,6 +27,7 @@
   "properties": {
     "version": { "type": "number" },
     "vectorK": { "type": "number", "minimum": 1 },
+    "annCandidateMultiplier": { "type": "integer", "minimum": 1, "maximum": 8 },
     "bm25K": { "type": "number", "minimum": 1 },
     "graphK": { "type": "number", "minimum": 0 },
     "rrfK": { "type": "number", "minimum": 1 },
@@ -47,7 +49,12 @@
       }
     },
     "queryEmbeddingTask": {
-      "enum": ["RETRIEVAL_QUERY", "SEMANTIC_SIMILARITY", "CLASSIFICATION", "CLUSTERING"]
+      "enum": [
+        "RETRIEVAL_QUERY",
+        "SEMANTIC_SIMILARITY",
+        "CLASSIFICATION",
+        "CLUSTERING"
+      ]
     },
     "routeWeights": {
       "type": "object",

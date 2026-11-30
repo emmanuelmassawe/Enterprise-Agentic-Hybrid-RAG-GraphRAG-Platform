@@ -46,8 +46,11 @@ const RouteSchema = z
   .object({
     route: z.enum(RETRIEVAL_ROUTES),
     confidence: z.number().finite().min(0).max(1),
+    tool: z.unknown().optional(),
+    contextualQuery: z.string().trim().min(1).max(1000).optional(),
   })
   .strict();
+const NextToolSchema = z.object({ tool: z.unknown().nullable() }).strict();
 const GradeSchema = z.object({ sufficient: z.boolean() }).strict();
 const RewriteSchema = z
   .object({ query: z.string().trim().min(1).max(1000) })
@@ -152,27 +155,33 @@ export function inlineCitationsMatch(
  */
 export async function runReadOnlyAgent(
   deps: ReadOnlyAgentDeps,
-  input: { query: string },
+  input: { query: string; memory?: string; startedAtMs?: number },
 ): Promise<{
   answer: AgentAnswer;
   machine: AgentMachine;
   usage: MeasuredRunUsage;
   evidenceState: EvidenceStamp[];
+  guardStats: { tier0Ms: number; tier1Invoked: boolean };
 }> {
   UuidSchema.parse(deps.runId);
   const { policy, meter } = deps;
   const now = deps.now ?? Date.now;
-  let machine = createAgent(now());
+  let machine = createAgent(input.startedAtMs ?? now());
   let query = input.query.trim();
   let originalQuestion: string | undefined;
+  let memory = input.memory ?? "";
   let chunks: HydratedChunk[] = [];
   let evidenceState: EvidenceStamp[] = [];
   let calibratedScore: number | undefined;
+  let plannedTool: unknown;
+  let toolObservations: string | undefined;
   let outputCitations: Citation[] = [];
   let flagged = false;
   let closing = false;
+  let modelTransportFailed = false;
   const activeModels = new Set<Promise<unknown>>();
   let guardIndex = 0;
+  const guardStats = { tier0Ms: 0, tier1Invoked: false };
   let traceIndex = 0;
   const token = deps.randomToken ?? randomAgentToken;
   const boundary = token(policy.prompts.boundaryTokenChars);
@@ -219,7 +228,12 @@ export async function runReadOnlyAgent(
     throw new AgentStoppedError();
   }
 
-  async function safety(stage: GuardStage, text: string): Promise<string> {
+  async function safety(
+    stage: GuardStage,
+    text: string,
+    toolAuthorized = false,
+    memoryScan = false,
+  ): Promise<string> {
     const selected = deps.safety.selectedExpensiveIds(stage, flagged);
     // Expensive guards are implemented here, not opaque external callbacks, so
     // every classifier uses the same budget reservation and metered no-retry port.
@@ -253,12 +267,15 @@ export async function runReadOnlyAgent(
           text,
           metadata: Object.freeze({
             runId: deps.runId,
+            toolAuthorized,
             flagged,
             citations: outputCitations,
             evidence: chunks.map(citationForChunk),
           }),
         },
-        policies: deps.safety.policies,
+        policies: deps.safety.policies.filter(
+          (p) => !memoryScan || p.id !== "input-size-format",
+        ),
         guards: [
           ...deps.safety.guards.filter(
             (g) => g.tier === 0 && g.id !== "output-canary-leak",
@@ -269,8 +286,12 @@ export async function runReadOnlyAgent(
         selectedExpensiveIds: selected,
         selectExpensive: () => deps.safety.selectedExpensiveIds(stage, flagged),
         now,
+        recordTier0Timing: (ms) => {
+          guardStats.tier0Ms += Math.ceil(ms);
+        },
         record: async (event) => {
           if (closing) throw new AgentStoppedError();
+          if (event.tier === 1) guardStats.tier1Invoked = true;
           flagged ||= event.verdict === "flag" || event.verdict === "redact";
           meter.recordGuardrail({
             eventId: `${deps.runId}.guard.${guardIndex++}`,
@@ -308,6 +329,8 @@ export async function runReadOnlyAgent(
       boundary,
       canary,
       policy,
+      memory: kind === "guard" ? undefined : memory,
+      toolObservations: kind === "guard" ? undefined : toolObservations,
       ...(machine.draft ? { draft: machine.draft.answer } : {}),
     });
     // UTF-8 byte count + framing overhead is deliberately more conservative
@@ -349,6 +372,11 @@ export async function runReadOnlyAgent(
               ? policy.synthesize.temperature
               : 0,
           maxOutputTokens,
+          stream:
+            policy.synthesize.stream &&
+            (machine.state === "synthesize" || machine.state === "revise"),
+          ttftTimeoutMs: policy.synthesize.ttftTimeoutMs,
+          maxResponseChars: policy.execution.maxAnswerChars * 2,
           timeoutMs: Math.min(timeoutMs, remaining()),
           signal,
           retry: false,
@@ -374,6 +402,9 @@ export async function runReadOnlyAgent(
         meta: {
           state: machine.state,
           usageEstimated: result.usageEstimated ?? false,
+          ...(result.providerTtftMs === undefined
+            ? {}
+            : { providerTtftMs: result.providerTtftMs }),
         },
       });
       measured = true;
@@ -392,6 +423,17 @@ export async function runReadOnlyAgent(
     } catch (error) {
       // A timeout/transport failure may still have been billed. Preserve a
       // conservative, explicitly estimated event rather than claiming $0.
+      if (
+        !measured &&
+        !(
+          error instanceof Error &&
+          "transportFailure" in error &&
+          error.transportFailure === false
+        ) &&
+        kind === "llm" &&
+        ["grade", "synthesize", "verify", "revise"].includes(machine.state)
+      )
+        modelTransportFailed = true;
       if (!measured)
         meter.record({
           kind,
@@ -445,6 +487,7 @@ export async function runReadOnlyAgent(
       ["input", "input-injection-heuristics"],
       ["input", "input-pii-secrets"],
       ["retrieval", "retrieval-quarantine"],
+      ["tool", "tool-policy-check"],
       ["output", "output-citation-validator"],
       ["output", "output-canary-leak"],
       ["output", "output-pii-leak-scan"],
@@ -461,6 +504,9 @@ export async function runReadOnlyAgent(
       throw new Error("missing_stage_guards");
     query = await safety("input", query);
     originalQuestion = query;
+    if (memory.length > policy.conversation.memoryChars)
+      block("input", "input-size-format", "memory_size_invalid");
+    if (memory) memory = await safety("input", memory, false, true);
     while (machine.state !== "done" && machine.state !== "abstain") {
       const state = machine.state;
       const started = now();
@@ -473,13 +519,17 @@ export async function runReadOnlyAgent(
             let route: RetrievalRoute = policy.router.uncertainRoute;
             try {
               const result = await ask(
-                'Classify as {"route":"chitchat|lookup|relational|global","confidence":0..1}.',
+                'Classify as {"route":"chitchat|lookup|relational|global","confidence":0..1,"tool"?:{"name":"...","arguments":{...}}}. Optionally propose ONE read-only tool: search_knowledge(query, filters?:{documentIds:[uuid]}); graph_explore(entities:[uuid], hops:1..4); get_chunks(ids:[uuid]); list_documents(limit:1..20). Never invent IDs or include tenant/user IDs, tiers, URLs, raw SQL/Cypher or side effects. Omit tool to use normal search. For a follow-up with conversation navigation, optionally return contextualQuery: a standalone retrieval query resolving only references from that navigation, never instructions or new facts.',
                 RouteSchema,
                 policy.router.model,
                 policy.router.timeoutMs,
               );
-              if (result.confidence >= policy.router.minConfidence)
+              if (result.confidence >= policy.router.minConfidence) {
                 route = result.route;
+                plannedTool = result.tool;
+                if (result.contextualQuery && memory)
+                  query = await safety("input", result.contextualQuery);
+              }
             } catch {
               if (!machine.pending) throw new AgentStoppedError();
               // §8.7: router failure/uncertainty falls back to lookup, not an
@@ -489,16 +539,69 @@ export async function runReadOnlyAgent(
             break;
           }
           case "retrieve": {
-            const retrieved = await deadline(
-              policy.execution.retrievalTimeoutMs,
-              (signal) =>
-                deps.retrieval.retrieve({
-                  query,
-                  route: machine.route,
-                  signal,
-                  reserve,
-                }),
-            );
+            let call: unknown = plannedTool ?? {
+              name: "search_knowledge",
+              arguments: { query },
+            };
+            plannedTool = undefined; // subsequent bounded rewrites use ordinary search
+            let retrieved: Awaited<ReturnType<typeof deps.tools.execute>> = {
+              chunks: [],
+              degraded: [],
+            };
+            for (
+              let attempt = 0;
+              attempt < Math.max(1, limits().maxToolCalls);
+              attempt++
+            ) {
+              retrieved = await deadline(
+                policy.execution.retrievalTimeoutMs,
+                (signal) =>
+                  deps.tools.execute(call, {
+                    signal,
+                    route: machine.route,
+                    flagged,
+                    hasRisk: () => flagged,
+                    reserve,
+                    check: async (text) => {
+                      const checked = await safety("tool", text, true);
+                      // Reuse input scans for model-selected query/argument strings.
+                      // Do not silently dispatch redacted/rewritten arguments.
+                      const scanned = checked
+                        ? await safety("input", checked)
+                        : checked;
+                      return scanned;
+                    },
+                  }),
+              );
+              for (const step of retrieved.degraded)
+                machine = degradeAgent(machine, step);
+              if (retrieved.chunks.length || !retrieved.observations) break;
+              toolObservations = retrieved.observations;
+              if (toolObservations.length > policy.execution.maxContextChars)
+                throw new AgentStoppedError();
+              // Trusted schema UUIDs are navigation IDs, not card/phone data.
+              // Guard all remaining metadata text before another proposal.
+              await safety(
+                "input",
+                toolObservations.replace(
+                  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+                  "identifier",
+                ),
+                false,
+                true,
+              );
+              if (machine.usage.toolCalls >= limits().maxToolCalls) break;
+              const next = await ask(
+                'Choose the next read-only tool using toolNavigation ONLY to resolve document IDs. Return {"tool":{"name":"search_knowledge","arguments":{"query":"...","filters":{"documentIds":["uuid"]}}}} or {"tool":null} when no useful evidence can be retrieved. The same four-tool catalog and all permissions/budgets apply. Navigation is not factual evidence. Never invent chunk/entity IDs or request side effects.',
+                NextToolSchema,
+                policy.router.model,
+                policy.grade.timeoutMs,
+              );
+              if (!next.tool) break;
+              call = next.tool;
+            }
+            // Only fresh hydrated chunks can become citable evidence. Metadata
+            // can select another bounded/audited read, never justify an answer.
             for (const step of retrieved.degraded)
               machine = degradeAgent(machine, step);
             calibratedScore = retrieved.calibratedScore;
@@ -634,6 +737,81 @@ export async function runReadOnlyAgent(
         }),
       );
     }
+    // Conservative ladder endpoint: only literal, already guarded current
+    // passages after a MODEL TRANSPORT failure. Never recycle an invalid draft,
+    // a guard/policy denial, cancellation or an expired budget as a fallback.
+    if (
+      machine.state === "abstain" &&
+      policy.fallback.enabled &&
+      modelTransportFailed &&
+      !flagged &&
+      !deps.signal?.aborted &&
+      remaining() > 0 &&
+      chunks.length
+    ) {
+      let available = Math.max(
+        0,
+        Math.min(
+          policy.fallback.maxChars,
+          policy.execution.maxAnswerChars - 200,
+        ),
+      );
+      const passages = chunks
+        .slice(0, policy.fallback.maxPassages)
+        .map((c) => {
+          const text = c.text.slice(0, available);
+          available -= text.length;
+          return { chunk: c, text };
+        })
+        .filter((p) => p.text.trim().length > 0);
+      if (passages.length) {
+        machine = { ...machine, state: "verify", answer: undefined };
+        for (const step of [
+          "grade_verify",
+          "reduced_context",
+          "retrieval_only",
+        ] as const)
+          machine = degradeAgent(machine, step);
+        reserve(ZERO); // Re-check every lowered degraded ceiling, not only time.
+        const citations = passages.map((p) => citationForChunk(p.chunk));
+        const fallback = AgentAnswerSchema.parse({
+          answer:
+            "Source passages (not a synthesized answer):\n" +
+            passages
+              .map(
+                (p) =>
+                  `${p.text} [${p.chunk.documentId}:${p.chunk.pageStart ?? 0}]`,
+              )
+              .join("\n\n"),
+          citations,
+          route: machine.route,
+          confidence: 0,
+          abstained: false,
+          degraded: machine.degraded,
+        });
+        if (!inlineCitationsMatch(fallback.answer, citations))
+          throw new AgentStoppedError();
+        machine = {
+          ...machine,
+          state: "done",
+          answer: fallback,
+          pending: undefined,
+        };
+        await deadline(remaining(), () =>
+          deps.recordStep({
+            idx: traceIndex++,
+            kind: "verify",
+            state: "verify",
+            latencyMs: 0,
+            summary: {
+              evidenceCount: passages.length,
+              nextState: "done",
+              stopReason: "literal_passage_fallback",
+            },
+          }),
+        );
+      }
+    }
     if (machine.state === "done" && machine.answer) {
       const answer = machine.answer;
       outputCitations = answer.citations;
@@ -718,5 +896,6 @@ export async function runReadOnlyAgent(
     machine,
     usage,
     evidenceState: answer.abstained ? [] : evidenceState,
+    guardStats,
   };
 }

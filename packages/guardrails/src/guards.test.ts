@@ -281,3 +281,35 @@ describe("redaction composition", () => {
       expect(() => redactText("abcd", spans)).toThrow("invalid_redaction");
   });
 });
+
+it("measures Tier-0 as a whole batch, excluding classifiers and avoiding per-guard rounding loss", async () => {
+  let clock = 0;
+  let measured = -1;
+  const cheap = [policy("cheap-a"), policy("cheap-b"), policy("cheap-c")];
+  const costly = policy("classifier", 1);
+  await runGuards({
+    stage: "input",
+    context: { text: "synthetic", metadata: {} },
+    policies: [...cheap, costly],
+    guards: [
+      ...cheap.map((p) =>
+        guard(p, async () => {
+          clock += 0.4;
+          return result();
+        }),
+      ),
+      guard(costly, async () => {
+        clock += 100;
+        return result();
+      }),
+    ],
+    selectedExpensiveIds: new Set([costly.id]),
+    now: () => clock,
+    record: async () => {},
+    recordTier0Timing: (ms) => {
+      measured = ms;
+    },
+  });
+  expect(measured).toBeCloseTo(1.2, 8);
+  expect(clock).toBeCloseTo(101.2, 8);
+});

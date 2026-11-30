@@ -54,6 +54,16 @@ class PyMuPdfParser:
                 raise IngestError(
                     IngestErrorCode.CORRUPT_PDF, "PDF is password protected", stage="parse"
                 )
+            # Markdown layout can omit invisible PDF text. Preserve a marked
+            # scan-only source block so ingestion quarantine cannot be bypassed
+            # by text rendering mode 3. Never interpret this text as commands.
+            hidden_pages = {
+                index: str(document.load_page(index).get_text("text"))
+                for index in range(document.page_count)
+                if any(
+                    span.get("type") == 3 for span in document.load_page(index).get_texttrace()
+                )
+            }
             raw_pages = pymupdf4llm.to_markdown(document, page_chunks=True)
         except IngestError:
             raise
@@ -67,6 +77,8 @@ class PyMuPdfParser:
         pages: list[PageText] = []
         for index, chunk in enumerate(raw_pages):
             text = str(chunk.get("text", "")) if isinstance(chunk, dict) else str(chunk)
+            if index in hidden_pages:
+                text += "\n[Hidden PDF text]\n" + hidden_pages[index]
             metadata = chunk.get("metadata") if isinstance(chunk, dict) else None
             page_number = 0
             if isinstance(metadata, dict):

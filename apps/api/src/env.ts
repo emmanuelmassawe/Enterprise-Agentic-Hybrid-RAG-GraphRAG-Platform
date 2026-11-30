@@ -56,6 +56,9 @@ export interface ApiEnv {
   // Free-tier data guard (§13.3).
   ALLOW_FREE_TIER_REAL_DATA?: string;
 
+  /** Explicit tenant registry for daily maintenance; no privileged RLS bypass. */
+  MAINTENANCE_TENANT_IDS?: string;
+
   // Bindings.
   /** Workers KV: query-embedding + retrieval-id caches (§8.5). */
   CACHE?: KVNamespace;
@@ -70,7 +73,11 @@ export interface ApiEnv {
 }
 
 /** Numeric env with a default, failing fast on garbage (§17 rule 5). */
-export function num(value: string | undefined, fallback: number, name: string): number {
+export function num(
+  value: string | undefined,
+  fallback: number,
+  name: string,
+): number {
   if (value === undefined || value === "") return fallback;
   const n = Number(value);
   if (!Number.isFinite(n)) throw new Error(`invalid numeric env ${name}`);

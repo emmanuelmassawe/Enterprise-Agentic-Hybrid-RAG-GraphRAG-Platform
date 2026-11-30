@@ -7,3 +7,5 @@ export * from "./metering.js";
 export * from "./queues.js";
 export * from "./openapi.js";
 export * from "./agent.js";
+
+export * from "./tools.js";

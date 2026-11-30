@@ -327,14 +327,23 @@ export function createAgentRetrieval(
                   : undefined,
             },
             reranker,
-            graph: deps.backend.graph?.forTenant(scope),
-            entityLinker: deps.backend.entities?.forTenant(scope),
+            graph:
+              params.allowGraph === false
+                ? undefined
+                : deps.backend.graph?.forTenant(scope),
+            entityLinker:
+              params.allowGraph === false
+                ? undefined
+                : deps.backend.entities?.forTenant(scope),
             graphBreaker: deps.graphBreaker,
             rerankBreaker: deps.rerankBreaker,
           },
           scope,
           {
             query: params.query,
+            filters: params.filters
+              ? { ...params.filters, includeQuarantined: false }
+              : undefined,
             route: params.route,
             topK: policy.execution.maxEvidenceChunks,
             includeSnippets: false,

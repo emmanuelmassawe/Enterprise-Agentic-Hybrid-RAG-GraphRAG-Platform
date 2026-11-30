@@ -22,7 +22,7 @@ const out = resolve(here, "../src/policies.json");
 // the SAME file from disk, so there is one source of truth and no drift.
 // `agent.yaml` is bundled because the api Worker runs the agent loop (§9): the
 // budgets, router model and latency targets are enforced there, not in Python.
-// `hitl.yaml`/`email.yaml` arrive in Phase 4.
+// HITL tiers also govern the Phase-3 read-only tool boundary.
 const NAMES = [
   "retrieval",
   "ingestion",
@@ -30,6 +30,7 @@ const NAMES = [
   "plans",
   "guardrails",
   "agent",
+  "hitl",
 ] as const;
 
 const bundle: Record<string, unknown> = { generatedFrom: "policies/*.yaml" };

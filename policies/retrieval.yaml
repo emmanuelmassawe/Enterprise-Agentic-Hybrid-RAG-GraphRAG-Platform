@@ -1,6 +1,8 @@
 # Retrieval tuning (agent.md §8). All knobs are data, not code constants.
 version: 1
 vectorK: 40
+# Relaxed HNSW output is re-sorted over a bounded candidate pool (ADR-0018).
+annCandidateMultiplier: 4
 bm25K: 40
 graphK: 20
 rrfK: 60

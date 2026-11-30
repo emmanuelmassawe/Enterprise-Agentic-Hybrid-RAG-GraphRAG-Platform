@@ -1,7 +1,11 @@
+import { runMaintenance } from "./modules/conversations/maintenance.js";
 import { createApiDeps, type ApiDeps } from "./deps.js";
 import type { ApiEnv } from "./env.js";
 import { createApiApp } from "./app.js";
-import { consumeEvents, type QueueMessageLike } from "./queue-consumers/events.consumer.js";
+import {
+  consumeEvents,
+  type QueueMessageLike,
+} from "./queue-consumers/events.consumer.js";
 import { consumeWebhooks } from "./queue-consumers/webhooks.consumer.js";
 
 /**
@@ -16,7 +20,11 @@ import { consumeWebhooks } from "./queue-consumers/webhooks.consumer.js";
  * clients per request would burn subrequests and CPU (§14.7).
  */
 
-let cached: { env: ApiEnv; deps: ApiDeps; app: ReturnType<typeof createApiApp> } | null = null;
+let cached: {
+  env: ApiEnv;
+  deps: ApiDeps;
+  app: ReturnType<typeof createApiApp>;
+} | null = null;
 
 function bootstrap(env: ApiEnv) {
   if (cached && cached.env === env) return cached;
@@ -27,7 +35,19 @@ function bootstrap(env: ApiEnv) {
 }
 
 export default {
-  async fetch(req: Request, env: ApiEnv, ctx: ExecutionContext): Promise<Response> {
+  async scheduled(
+    _controller: ScheduledController,
+    env: ApiEnv,
+    ctx: ExecutionContext,
+  ): Promise<void> {
+    const { deps } = bootstrap(env);
+    ctx.waitUntil(runMaintenance(deps, env.MAINTENANCE_TENANT_IDS));
+  },
+  async fetch(
+    req: Request,
+    env: ApiEnv,
+    ctx: ExecutionContext,
+  ): Promise<Response> {
     const { app, deps } = bootstrap(env);
     try {
       return await app.fetch(req, env, ctx);
@@ -42,7 +62,10 @@ export default {
           status: 500,
           code: "internal",
         }),
-        { status: 500, headers: { "content-type": "application/problem+json" } },
+        {
+          status: 500,
+          headers: { "content-type": "application/problem+json" },
+        },
       );
     }
   },
@@ -52,7 +75,11 @@ export default {
    * name; batches are ≤ 100 messages and every message is acked or retried
    * individually so one poison message cannot stall the batch.
    */
-  async queue(batch: MessageBatch<unknown>, env: ApiEnv, ctx: ExecutionContext): Promise<void> {
+  async queue(
+    batch: MessageBatch<unknown>,
+    env: ApiEnv,
+    ctx: ExecutionContext,
+  ): Promise<void> {
     const { deps } = bootstrap(env);
     const messages: QueueMessageLike[] = batch.messages.map((m) => ({
       body: m.body,
@@ -61,7 +88,10 @@ export default {
     }));
 
     if (batch.queue === "events") {
-      const result = await consumeEvents({ backend: deps.backend, logger: deps.logger }, messages);
+      const result = await consumeEvents(
+        { backend: deps.backend, logger: deps.logger },
+        messages,
+      );
       deps.logger.info("events batch consumed", {
         queue: batch.queue,
         size: batch.messages.length,

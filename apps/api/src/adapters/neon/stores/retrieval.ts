@@ -1,4 +1,4 @@
-import { sql, type Kysely } from "kysely";
+import { sql, type Kysely, type RawBuilder } from "kysely";
 import type {
   ChunkHydrator,
   ChunkHydratorFactory,
@@ -39,7 +39,10 @@ function scopeFilter(params: {
   includeQuarantined: boolean;
   documentIds?: readonly string[];
 }) {
-  const docIds = params.documentIds && params.documentIds.length > 0 ? [...params.documentIds] : null;
+  const docIds =
+    params.documentIds && params.documentIds.length > 0
+      ? [...params.documentIds]
+      : null;
   return sql`
       c.tenant_id = ${params.tenantId}
       and c.is_active
@@ -65,12 +68,35 @@ function scopeFilter(params: {
 // exactly the same selective-filter problem). Re-exported here for callers that
 // reached them through this module first.
 export { FILTERED_ANN_GUCS, renderFilteredAnnGucSql } from "../ann.js";
-import { enableIterativeScan } from "../ann.js";
+import {
+  enableIterativeScan,
+  annCandidateLimit,
+  orderedAnnCandidates,
+} from "../ann.js";
+
+/** Fixed inner index query; exported so offline SQL tests pin the actual adapter. */
+export function vectorAnnQuery(
+  vector: string,
+  k: number,
+  multiplier: number,
+  filter: RawBuilder<unknown>,
+) {
+  return orderedAnnCandidates(
+    sql<{ id: string; content_hash: string; distance: number }>`
+    select c.id, c.content_hash, c.embedding <=> ${vector}::halfvec as distance
+    from chunks c join documents d on d.id = c.document_id and d.tenant_id = c.tenant_id
+    where ${filter}
+    order by c.embedding <=> ${vector}::halfvec
+    limit ${annCandidateLimit(k, multiplier)}`,
+    k,
+  );
+}
 
 class NeonVectorIndex implements VectorIndex {
   constructor(
     private readonly db: Kysely<Database>,
     private readonly scope: TenantScope,
+    private readonly candidateMultiplier: number,
   ) {}
 
   async search(params: {
@@ -81,21 +107,19 @@ class NeonVectorIndex implements VectorIndex {
     includeQuarantined: boolean;
   }): Promise<ScoredId[]> {
     const vector = halfvecLiteral(params.embedding);
+    const filter = scopeFilter({ tenantId: this.scope.tenantId, ...params });
+    const query = vectorAnnQuery(
+      vector,
+      params.k,
+      this.candidateMultiplier,
+      filter,
+    );
     return withTenantReadOnly(this.db, this.scope.tenantId, async (tx) => {
       await enableIterativeScan(tx);
-      const filter = scopeFilter({ tenantId: this.scope.tenantId, ...params });
-      const result = await sql<{ id: string; content_hash: string; score: number }>`
-        select c.id, c.content_hash,
-               1 - (c.embedding <=> ${vector}::halfvec) as score
-        from chunks c
-        join documents d on d.id = c.document_id and d.tenant_id = c.tenant_id
-        where ${filter}
-        order by c.embedding <=> ${vector}::halfvec
-        limit ${params.k}
-      `.execute(tx);
+      const result = await query.execute(tx);
       return result.rows.map((r) => ({
         id: r.id,
-        score: Number(r.score),
+        score: 1 - Number(r.distance),
         contentHash: r.content_hash,
       }));
     });
@@ -120,7 +144,11 @@ class NeonTsvectorIndex implements LexicalIndex {
   }): Promise<ScoredId[]> {
     return withTenantReadOnly(this.db, this.scope.tenantId, async (tx) => {
       const filter = scopeFilter({ tenantId: this.scope.tenantId, ...params });
-      const result = await sql<{ id: string; content_hash: string; score: number }>`
+      const result = await sql<{
+        id: string;
+        content_hash: string;
+        score: number;
+      }>`
         select c.id, c.content_hash,
                ts_rank_cd(c.tsv, websearch_to_tsquery('english', ${params.query})) as score
         from chunks c
@@ -164,7 +192,11 @@ class NeonLakebaseBm25Index implements LexicalIndex {
   }): Promise<ScoredId[]> {
     return withTenantReadOnly(this.db, this.scope.tenantId, async (tx) => {
       const filter = scopeFilter({ tenantId: this.scope.tenantId, ...params });
-      const result = await sql<{ id: string; content_hash: string; score: number }>`
+      const result = await sql<{
+        id: string;
+        content_hash: string;
+        score: number;
+      }>`
         select c.id, c.content_hash,
                -(c.tsv <@> to_bm25query(to_tsvector('english', ${params.query}), ${this.indexName})) as score
         from chunks c
@@ -254,6 +286,7 @@ class NeonChunkHydrator implements ChunkHydrator {
 
 export interface RetrievalAdapterOptions {
   lexicalAdapter: "lakebase_bm25" | "tsvector";
+  annCandidateMultiplier: number;
   /** Name of the lakebase_bm25 index (created by the Phase 1 spike). */
   bm25IndexName?: string;
 }
@@ -267,11 +300,18 @@ export function createNeonRetrievalFactories(
   hydrator: ChunkHydratorFactory;
 } {
   return {
-    vector: { forTenant: (scope) => new NeonVectorIndex(db, scope) },
+    vector: {
+      forTenant: (scope) =>
+        new NeonVectorIndex(db, scope, opts.annCandidateMultiplier),
+    },
     lexical: {
       forTenant: (scope) =>
         opts.lexicalAdapter === "lakebase_bm25"
-          ? new NeonLakebaseBm25Index(db, scope, opts.bm25IndexName ?? "chunks_bm25")
+          ? new NeonLakebaseBm25Index(
+              db,
+              scope,
+              opts.bm25IndexName ?? "chunks_bm25",
+            )
           : new NeonTsvectorIndex(db, scope),
     },
     hydrator: { forTenant: (scope) => new NeonChunkHydrator(db, scope) },

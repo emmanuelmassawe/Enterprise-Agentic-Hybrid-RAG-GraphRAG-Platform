@@ -2,10 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "hitl",
   "type": "object",
-  "required": ["version", "tiers", "escalation"],
+  "required": ["version", "tiers", "escalation", "readOnlyTools"],
   "additionalProperties": false,
   "properties": {
-    "version": { "type": "number" },
+    "version": {
+      "type": "number"
+    },
     "tiers": {
       "type": "array",
       "minItems": 4,
@@ -20,11 +22,22 @@
         ],
         "additionalProperties": false,
         "properties": {
-          "tier": { "enum": ["T0", "T1", "T2", "T3"] },
-          "requiresApproval": { "type": "boolean" },
-          "requiresSecondApprover": { "type": "boolean" },
-          "requiresStepUpAuth": { "type": "boolean" },
-          "expiryHours": { "type": "number", "minimum": 0 }
+          "tier": {
+            "enum": ["T0", "T1", "T2", "T3"]
+          },
+          "requiresApproval": {
+            "type": "boolean"
+          },
+          "requiresSecondApprover": {
+            "type": "boolean"
+          },
+          "requiresStepUpAuth": {
+            "type": "boolean"
+          },
+          "expiryHours": {
+            "type": "number",
+            "minimum": 0
+          }
         }
       }
     },
@@ -40,12 +53,49 @@
       ],
       "additionalProperties": false,
       "properties": {
-        "guardFlag": { "type": "boolean" },
-        "injectionSuspected": { "type": "boolean" },
-        "firstTimeRecipient": { "type": "boolean" },
-        "externalDomain": { "type": "boolean" },
-        "bulkThreshold": { "type": "number", "minimum": 1 },
-        "lowConfidence": { "type": "boolean" }
+        "guardFlag": {
+          "type": "boolean"
+        },
+        "injectionSuspected": {
+          "type": "boolean"
+        },
+        "firstTimeRecipient": {
+          "type": "boolean"
+        },
+        "externalDomain": {
+          "type": "boolean"
+        },
+        "bulkThreshold": {
+          "type": "number",
+          "minimum": 1
+        },
+        "lowConfidence": {
+          "type": "boolean"
+        }
+      }
+    },
+    "readOnlyTools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "search_knowledge",
+        "graph_explore",
+        "get_chunks",
+        "list_documents"
+      ],
+      "properties": {
+        "search_knowledge": {
+          "enum": ["T0", "T1", "T2", "T3"]
+        },
+        "graph_explore": {
+          "enum": ["T0", "T1", "T2", "T3"]
+        },
+        "get_chunks": {
+          "enum": ["T0", "T1", "T2", "T3"]
+        },
+        "list_documents": {
+          "enum": ["T0", "T1", "T2", "T3"]
+        }
       }
     }
   }

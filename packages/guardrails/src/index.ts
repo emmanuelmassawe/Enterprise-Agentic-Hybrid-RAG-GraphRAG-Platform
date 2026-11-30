@@ -106,6 +106,8 @@ export async function runGuards(options: {
   selectExpensive?: (events: readonly GuardEvent[]) => ReadonlySet<string>;
   now: () => number;
   record: (event: GuardEvent) => Promise<void>;
+  /** Whole Tier-0 batch wall time; avoids summing independently rounded guards. */
+  recordTier0Timing?: (latencyMs: number) => void;
 }): Promise<GuardBatch> {
   const { stage, now, record } = options;
   if (
@@ -199,6 +201,9 @@ export async function runGuards(options: {
     };
     return { event, redactions: result.redactions ?? [] };
   }
+  const tier0Started = now();
+  const tier0Timing = () =>
+    options.recordTier0Timing?.(Math.max(0, now() - tier0Started));
   for (const policy of policies.filter((p) => p.tier === 0)) {
     const result = await execute(policy, text);
     events.push(result.event);
@@ -206,6 +211,7 @@ export async function runGuards(options: {
     if (result.event.verdict === "redact")
       text = redactText(text, result.redactions);
     if (result.event.verdict === "block") {
+      tier0Timing();
       return {
         verdict: result.event.verdict,
         text: "",
@@ -216,6 +222,7 @@ export async function runGuards(options: {
       };
     }
   }
+  tier0Timing();
   const expensive = policies.filter((p) => p.tier > 0);
   const selectedIds =
     options.selectExpensive?.(events) ?? options.selectedExpensiveIds;

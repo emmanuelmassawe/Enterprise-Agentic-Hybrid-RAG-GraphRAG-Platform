@@ -21,6 +21,8 @@ import {
   publicRun,
 } from "../modules/conversations/service.js";
 
+import { authorizedHistory } from "../modules/conversations/memory.js";
+
 function problemFor(error: unknown): Response {
   if (error instanceof ConversationError)
     return problemResponse(
@@ -56,6 +58,47 @@ export function conversationsRouter(deps: ApiDeps): ApiApp {
         await createConversation(deps, scope, input.data.title, key.data),
         201,
       );
+    } catch (error) {
+      return problemFor(error);
+    }
+  });
+  app.get("/:conversationId/messages", async (c) => {
+    const scope = scopeFromContext(c.get("tenantContext"));
+    if (!hasPermission(scope.role, "documents:read"))
+      return problemResponse("forbidden");
+    const id = UuidSchema.safeParse(c.req.param("conversationId"));
+    if (!id.success) return problemResponse("validation_failed");
+    try {
+      const turns = await authorizedHistory(
+        deps,
+        scope,
+        deps.backend.conversations.forTenant(scope),
+        id.data.toLowerCase(),
+        c.req.raw.signal,
+      );
+      return c.json({
+        turns: turns.reverse().map((t) => ({
+          runId: t.runId,
+          createdAt: t.createdAt,
+          question: t.question,
+          answer: t.answer,
+        })),
+      });
+    } catch (error) {
+      return problemFor(error);
+    }
+  });
+  app.delete("/:conversationId", async (c) => {
+    const scope = scopeFromContext(c.get("tenantContext"));
+    if (!hasPermission(scope.role, "documents:read"))
+      return problemResponse("forbidden");
+    const id = UuidSchema.safeParse(c.req.param("conversationId"));
+    if (!id.success) return problemResponse("validation_failed");
+    try {
+      await deps.backend.conversations
+        .forTenant(scope)
+        .delete(id.data.toLowerCase());
+      return c.body(null, 204);
     } catch (error) {
       return problemFor(error);
     }
@@ -116,6 +159,11 @@ export function conversationsRouter(deps: ApiDeps): ApiApp {
               data: { state: step.state, runId: prepared.run.id },
             }),
           signal,
+          (event) =>
+            emit({
+              event: event.phase === "started" ? "tool_call" : "tool_result",
+              data: event,
+            }),
         );
         if (answer.degraded.length)
           await emit({ event: "degraded", data: { steps: answer.degraded } });
@@ -123,8 +171,16 @@ export function conversationsRouter(deps: ApiDeps): ApiApp {
           event: "citations",
           data: { citations: answer.citations },
         });
-        // Buffered: never publish raw/provisional model tokens. Persisted,
-        // verified, ACL-checked final output is the only answer-bearing event.
+        // Only persisted, verified, reauthorized text can leave the service.
+        // This is verified-output streaming, not provider first-token streaming.
+        // Splitting by Unicode codepoints avoids broken surrogate pairs.
+        const points = Array.from(answer.answer);
+        const size = deps.policies.agent.conversation.streamChunkChars;
+        for (let offset = 0; offset < points.length; offset += size)
+          await emit({
+            event: "token",
+            data: { text: points.slice(offset, offset + size).join("") },
+          });
         await emit({ event: "done", data: answer });
       } catch {
         // No provider/SQL messages or partial drafts cross the SSE boundary.

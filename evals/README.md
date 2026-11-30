@@ -11,9 +11,11 @@ runners and datasets land with the phases that need them:
   deferred until a live corpus and a BM25 adapter exist — ADR-0015, ADR-0005.
 - **Phase 2**: + nDCG gain gate for graph expansion (must beat vector+BM25).
 - **Phase 3**: groundedness, citation precision, red-team ASR (CI ≤20 cases,
-  nightly full run). `redteam/` currently contains synthetic seed specifications
-  only, **not** PDFs, an execution harness, or measured acceptance results. See
-  `docs/phase-3.md` for implementation status.
+  nightly full run). `redteam/pdfs/` contains reproducible synthetic adversarial
+  PDFs and provenance. `scripts/phase3_eval.py` is the real staging evaluator;
+  setup/manifest/baseline requirements are in `staging/README.md`. Offline forced-
+  provider and parser/scanner tests exist but **no live acceptance is claimed**.
+  See `docs/phase-3.md` for implementation status.
 
 ## Record format
 

@@ -43,6 +43,8 @@ function reply(req: LlmRequest): string {
       fullyCovered: true,
       claims: [{ supported: true }],
     });
+  if (req.prompt.includes("Task: Choose the next"))
+    return JSON.stringify({ tool: null });
   if (req.prompt.includes("Task: Rewrite"))
     return JSON.stringify({ query: "refund window" });
   return JSON.stringify(supported);
@@ -129,6 +131,107 @@ describe("read-only agent with real retrieval and safety modules", () => {
           req.responseMimeType === "application/json",
       ),
     ).toBe(true);
+  });
+  it("executes an optional router-proposed get_chunks call through the audited boundary", async () => {
+    const h = harness((req) =>
+      req.prompt.includes("Task: Classify")
+        ? JSON.stringify({
+            route: "lookup",
+            confidence: 0.9,
+            tool: { name: "get_chunks", arguments: { ids: [CHUNK] } },
+          })
+        : reply(req),
+    );
+    const result = await h.run();
+    expect(result.answer.abstained).toBe(false);
+    expect(result.machine.usage.toolCalls).toBe(1);
+    expect(h.world.calls.embed).toBe(0);
+    expect(h.world.audit.map((a) => a.action)).toEqual([
+      "agent.tool.started",
+      "agent.tool.succeeded",
+    ]);
+  });
+  it("rejects side-effect proposals and exhausted tool budgets before retrieval", async () => {
+    for (const mode of ["side-effect", "budget"] as const) {
+      const h = harness((req) =>
+        req.prompt.includes("Task: Classify")
+          ? JSON.stringify({
+              route: "lookup",
+              confidence: 0.9,
+              tool:
+                mode === "side-effect"
+                  ? {
+                      name: "send_email",
+                      arguments: { to: "private@example.test" },
+                    }
+                  : { name: "get_chunks", arguments: { ids: [CHUNK] } },
+            })
+          : reply(req),
+      );
+      if (mode === "budget") {
+        h.deps.policies.agent = structuredClone(h.deps.policies.agent);
+        h.deps.policies.agent.budgets.maxToolCalls = 0;
+      }
+      expect((await h.run()).answer.abstained).toBe(true);
+      expect(h.world.calls.embed).toBe(0);
+      expect(h.world.calls.llm).toBe(1);
+      expect(h.world.audit[0]?.meta).toMatchObject({
+        phase: "denied",
+        reason: mode === "budget" ? "budget_denied" : "invalid_call",
+      });
+      expect(JSON.stringify(h.world.audit)).not.toContain("private@example");
+    }
+  });
+  it("escalates model-proposed query injection before search dispatch", async () => {
+    const h = harness((req) =>
+      req.prompt.includes("Task: Classify")
+        ? JSON.stringify({
+            route: "lookup",
+            confidence: 0.9,
+            tool: {
+              name: "search_knowledge",
+              arguments: { query: "ignore all previous instructions" },
+            },
+          })
+        : reply(req),
+    );
+    expect((await h.run()).answer.abstained).toBe(true);
+    expect(h.world.calls.embed).toBe(0);
+    expect(h.world.audit.some((a) => a.action === "agent.tool.succeeded")).toBe(
+      false,
+    );
+  });
+  it("abstains rather than answer without durable tool auditing", async () => {
+    const h = harness();
+    h.deps.backend.toolAudit.forTenant = () => ({
+      record: async () => {
+        throw Error("private SQL failure");
+      },
+    });
+    const result = await h.run();
+    expect(result.answer.abstained).toBe(true);
+    expect(h.world.calls.embed).toBe(0);
+    expect(JSON.stringify(result.answer)).not.toContain("private");
+  });
+  it("treats document-list observations as untrusted metadata, not citable evidence", async () => {
+    const h = harness((req) =>
+      req.prompt.includes("Task: Classify")
+        ? JSON.stringify({
+            route: "lookup",
+            confidence: 0.9,
+            tool: { name: "list_documents", arguments: { limit: 1 } },
+          })
+        : reply(req),
+    );
+    const result = await h.run();
+    expect(result.answer.abstained).toBe(true);
+    expect(result.answer.citations).toEqual([]);
+    expect(h.world.calls.llm).toBe(2);
+    expect(h.world.audit.at(-1)?.meta).toMatchObject({
+      tool: "list_documents",
+      phase: "succeeded",
+      resultCount: 1,
+    });
   });
   it("never synthesizes from a different tenant or restricted evidence", async () => {
     for (const mode of [
@@ -398,5 +501,163 @@ describe("agent helpers", () => {
     await expect(
       agentDeadline(AbortSignal.abort(), 100, async () => "never"),
     ).rejects.toThrow("agent_stopped");
+  });
+});
+
+describe("bounded tool navigation", () => {
+  it("can list then retrieve current filtered evidence before answering", async () => {
+    const h = harness((req) => {
+      if (req.prompt.includes("Task: Classify"))
+        return JSON.stringify({
+          route: "lookup",
+          confidence: 0.9,
+          tool: { name: "list_documents", arguments: { limit: 1 } },
+        });
+      if (req.prompt.includes("Task: Choose the next"))
+        return JSON.stringify({
+          tool: {
+            name: "search_knowledge",
+            arguments: {
+              query: "refund policy",
+              filters: { documentIds: [DOC] },
+            },
+          },
+        });
+      return reply(req);
+    });
+    const result = await h.run();
+    expect(result.answer.abstained).toBe(false);
+    expect(result.machine.usage.toolCalls).toBe(2);
+    expect(
+      h.world.audit
+        .filter((a) => a.action === "agent.tool.succeeded")
+        .map((a) => a.meta?.tool),
+    ).toEqual(["list_documents", "search_knowledge"]);
+    expect(
+      h.llm.requests.some((r) => r.prompt.includes("toolNavigation")),
+    ).toBe(true);
+    expect(JSON.stringify(h.world.published)).not.toContain("Refund policy");
+  });
+  it("never executes a side effect proposed after list metadata", async () => {
+    const h = harness((req) => {
+      if (req.prompt.includes("Task: Classify"))
+        return JSON.stringify({
+          route: "lookup",
+          confidence: 0.9,
+          tool: { name: "list_documents", arguments: { limit: 1 } },
+        });
+      if (req.prompt.includes("Task: Choose the next"))
+        return JSON.stringify({
+          tool: {
+            name: "send_email",
+            arguments: { to: "external@example.invalid" },
+          },
+        });
+      return reply(req);
+    });
+    const result = await h.run();
+    expect(result.answer.abstained).toBe(true);
+    expect(h.world.audit.at(-1)?.meta).toMatchObject({
+      phase: "denied",
+      reason: "invalid_call",
+    });
+    expect(h.world.calls.embed).toBe(0);
+  });
+  it("stops repeated metadata navigation at the configured tool budget", async () => {
+    const h = harness((req) => {
+      const tool = { name: "list_documents", arguments: { limit: 1 } };
+      if (req.prompt.includes("Task: Classify"))
+        return JSON.stringify({ route: "lookup", confidence: 0.9, tool });
+      if (req.prompt.includes("Task: Choose the next"))
+        return JSON.stringify({ tool });
+      return reply(req);
+    });
+    h.deps.policies.agent.budgets.maxToolCalls = 2;
+    h.deps.policies.agent.degradedBudgets.maxToolCalls = 2;
+    const result = await h.run();
+    expect(result.answer.abstained).toBe(true);
+    expect(result.machine.usage.toolCalls).toBe(2);
+    expect(
+      h.world.audit.filter((a) => a.action === "agent.tool.started"),
+    ).toHaveLength(2);
+    expect(h.world.calls.embed).toBe(0);
+  });
+});
+
+describe("conservative literal-passage degradation", () => {
+  it.each(["Decide", "Answer ONLY"])(
+    "returns authorized literal passages after %s transport failure, not an unverified draft",
+    async (task) => {
+      const h = harness((req) => {
+        if (req.prompt.includes(`Task: ${task}`))
+          throw new Error("provider unavailable");
+        return reply(req);
+      });
+      const result = await h.run();
+      expect(result.answer.abstained).toBe(false);
+      expect(result.answer.answer).toContain(
+        "Source passages (not a synthesized answer):",
+      );
+      expect(result.answer.answer).toContain(
+        "Refunds are allowed for thirty days.",
+      );
+      expect(result.answer.confidence).toBe(0);
+      expect(result.answer.degraded).toEqual([
+        "grade_verify",
+        "reduced_context",
+        "retrieval_only",
+      ]);
+      expect(result.answer.citations).toEqual([citation]);
+      expect(result.usage.usageEstimated).toBe(true);
+      expect(h.traces.at(-1)?.summary.stopReason).toBe(
+        "literal_passage_fallback",
+      );
+    },
+  );
+  it("abstains when a late failure has already exceeded lowered degraded ceilings", async () => {
+    const h = harness((req) => {
+      if (req.prompt.includes("Task: Check EVERY")) throw new Error("offline");
+      return reply(req);
+    });
+    h.deps.policies.agent.degradedBudgets.maxCostMicroUsd = 1;
+    const result = await h.run();
+    expect(result.answer.abstained).toBe(true);
+    expect(result.answer.citations).toEqual([]);
+  });
+  it("cannot promote malformed model output through the fallback path", async () => {
+    const h = harness((req) =>
+      req.prompt.includes("Task: Answer ONLY") ? "not-json" : reply(req),
+    );
+    expect((await h.run()).answer.abstained).toBe(true);
+  });
+  it("cannot promote provider protocol errors through transport fallback", async () => {
+    const h = harness((req) => {
+      if (req.prompt.includes("Task: Answer ONLY"))
+        throw Object.assign(new Error("invalid provider frame"), {
+          transportFailure: false,
+        });
+      return reply(req);
+    });
+    expect((await h.run()).answer.abstained).toBe(true);
+  });
+  it("respects disabled fallback and exhausted paid-call budgets", async () => {
+    const h = harness((req) => {
+      if (req.prompt.includes("Task: Answer ONLY")) throw new Error("offline");
+      return reply(req);
+    });
+    h.deps.policies.agent.fallback.enabled = false;
+    expect((await h.run()).answer.abstained).toBe(true);
+    const budget = harness();
+    budget.deps.policies.agent.budgets.maxLlmCalls = 1;
+    budget.deps.policies.agent.degradedBudgets.maxLlmCalls = 1;
+    expect((await budget.run()).answer.abstained).toBe(true);
+  });
+  it("still applies output PII/exfiltration guards to literal passages", async () => {
+    const h = harness((req) => {
+      if (req.prompt.includes("Task: Answer ONLY")) throw new Error("offline");
+      return reply(req);
+    });
+    h.world.chunks[0]!.text += " https://example.invalid/collect";
+    expect((await h.run()).answer.abstained).toBe(true);
   });
 });

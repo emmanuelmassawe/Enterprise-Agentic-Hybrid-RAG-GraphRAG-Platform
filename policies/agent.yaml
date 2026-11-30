@@ -132,6 +132,14 @@ conversation:
   maxConcurrentRuns: 1
   completionGraceMs: 15000
   maxTurnsBeforeSummary: 12
+  historyTurns: 24
+  recentTurns: 4
+  memoryChars: 6000
+  summaryChars: 2000
+  turnChars: 1000
+  maxMemoryEvidence: 128
+  streamChunkChars: 128
+
   # §10.5 max conversation depth.
   maxDepth: 200
   summaryModel: gemini-3.1-flash-lite
@@ -181,3 +189,15 @@ safety:
   model: gemini-3.1-flash-lite
   timeoutMs: 1000
   maxOutputTokens: 128
+
+# Daily metadata cleanup; append-only billing/audit ledgers are not pruned.
+retention:
+  days: 30
+  batchSize: 100
+  maxBatches: 10
+
+# Transport failure can return literal authorized passages, never an unverified draft.
+fallback:
+  enabled: true
+  maxPassages: 2
+  maxChars: 2000

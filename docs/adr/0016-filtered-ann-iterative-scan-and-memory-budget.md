@@ -82,7 +82,11 @@ before it ever bridged to C's rows.
      raising it never hurts recall. `relaxed_order` is deliberately chosen over
      `strict_order`: strict order re-checks distances and can still under-fill a
      heavily filtered LIMIT, while relaxed order is allowed to return slightly
-     out-of-order candidates that the executor's `ORDER BY … LIMIT` re-sorts.
+     out-of-order candidates. **Correction (ADR-0018):** a direct index-ordered
+     `ORDER BY … LIMIT` does **not** re-sort those candidates. Both adapters now
+     overfetch a bounded pool and explicitly materialize/re-sort before the final
+     LIMIT. The historical recall observations below are not a guarantee for
+     every randomized index build.
 2. **The corpus is collinear within each cluster.** Both tenants place cluster
    *m* on the same two axes (primary *m*, secondary `400+m`), so D's crowd
    (offsets 0.020–0.082, distances 0.0002–0.0034) and C's answers (offsets

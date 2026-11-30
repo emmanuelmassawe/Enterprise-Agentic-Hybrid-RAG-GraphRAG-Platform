@@ -1,7 +1,10 @@
+import type { MaintenanceStoreFactory } from "./maintenance.js";
+export * from "./maintenance.js";
 import type { ConversationStoreFactory } from "./conversations.js";
 export * from "./conversations.js";
 import type {
   EmbeddingTask,
+  AgentToolEvent,
   EventsMessage,
   GuardrailEvent,
   IngestStage,
@@ -49,9 +52,7 @@ export type {
 // ---------------------------------------------------------------------------
 export interface DocumentStore {
   createUpload(input: CreateUploadInput): Promise<CreatedUpload>;
-  get(
-    documentId: string,
-  ): Promise<{
+  get(documentId: string): Promise<{
     document: DocumentRow;
     version: DocumentVersionRow | null;
   } | null>;
@@ -370,6 +371,7 @@ export interface EmbeddingProvider {
 export interface LlmResult {
   usageEstimated?: boolean;
   text: string;
+  providerTtftMs?: number;
   provider: string;
   model: string;
   inputTokens: number;
@@ -379,6 +381,10 @@ export interface LlmResult {
 }
 
 export interface LlmRequest extends ProviderCallOptions {
+  /** Provider streaming is buffered until application safety/ACL verification. */
+  stream?: boolean;
+  ttftTimeoutMs?: number;
+  maxResponseChars?: number;
   model: string;
   system?: string;
   prompt: string;
@@ -412,9 +418,7 @@ export interface ObjectStore {
     sha256Hex: string;
     ttlSeconds: number;
   }): Promise<PresignedUpload>;
-  head(
-    key: string,
-  ): Promise<{
+  head(key: string): Promise<{
     exists: boolean;
     sizeBytes: number;
     etag: string | null;
@@ -494,7 +498,15 @@ export interface HealthStore {
  * Aggregate of tenant-scoped stores. Adapters implement it; fakes substitute
  * it in tests, which is why it is a port and not the Neon class itself.
  */
+export interface ToolAuditStoreFactory {
+  forTenant(scope: TenantScope): {
+    record(runId: string, event: AgentToolEvent): Promise<void>;
+  };
+}
+
 export interface Backend {
+  maintenance: MaintenanceStoreFactory;
+  toolAudit: ToolAuditStoreFactory;
   conversations: ConversationStoreFactory;
   documents: DocumentStoreFactory;
   jobs: IngestionJobStoreFactory;
