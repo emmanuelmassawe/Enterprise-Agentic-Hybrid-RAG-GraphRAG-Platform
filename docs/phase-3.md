@@ -105,9 +105,9 @@ implemented. Phase-3 measured acceptance is NOT complete.**
   it is not a claim of exactly-once provider billing or network delivery. Running,
   failed and expired keys conflict; a new attempt requires a new key. There is no
   automatic restart or resumable Last-Event-ID event log.
-- Router and query embedding currently run sequentially. Streaming/TTFT latency
-  has not been implemented or measured; do not claim the p95 TTFT SLO from these
-  buffered tests. Chitchat without evidence currently abstains conservatively.
+- Router and query embedding currently run sequentially. Gemini provider SSE and
+  verified-output token delivery are implemented, but TTFT latency has not been
+  measured against staging; do not claim the p95 TTFT SLO from offline tests. Chitchat without evidence currently abstains conservatively.
 - The router may propose an initial catalog tool; metadata-only results can
   select another bounded audited read. It is not free-form ReAct or arbitrary
   parallel planning. There is **no** side-effect execution or approval/resume
@@ -127,8 +127,8 @@ implemented. Phase-3 measured acceptance is NOT complete.**
   IDs, distinct staging users and reviewed baselines are still needed; setup is
   documented in `evals/staging/README.md`. Billing/console/email decisions from
   §22 still apply before Phase 4/production.
-- The full availability-oriented §15.3 ladder and provider-token streaming remain
-  intentionally incomplete. Transport errors can safely fall back to guarded
+- The full availability-oriented §15.3 ladder and **unverified public** token
+  streaming remain intentionally incomplete. Transport errors can safely fall back to guarded
   literal passages under lowered budgets; malformed/unsafe results never do.
   No required safety checks were removed to manufacture latency results.
 
@@ -177,7 +177,7 @@ of multi-connection advisory-lock race behavior. Live PostgreSQL and Neon result
 are recorded separately below; they do not change the scope of these embedded tests.
 
 Full-repository gates pass: `pnpm lint`, `pnpm typecheck`, `pnpm build` and
-`pnpm test` (**648 tests**: API 419, core 128, guardrails 27, auth 19,
+`pnpm test` (**655 tests**: API 426, core 128, guardrails 27, auth 19,
 config 27, contracts 13, gateway 9, observability 3, web 3). Policy validation,
 Worker policy-bundle drift, generated OpenAPI drift and `git diff --check` pass.
 No live R2/Gemini/Cloudflare/Neo4j evaluation was performed in these offline
@@ -264,7 +264,7 @@ local gates and limitations are described below.
 
 ## Filtered ANN correction and PR #8 CI evidence
 
-The initial tool PR [CI run 46366548366](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46366548366)
+The initial tool PR [CI run 46366558366](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46366558366)
 failed filtered ANN recall@10: **0.760 < 0.800**, despite filling ten slots.
 This was retained as a merge blocker, not dismissed or rerun until green.
 
@@ -343,7 +343,23 @@ security/release decisions, conservative limits and what is not claimed.
   Missing manifest/secrets/baselines cannot silently become a passing live test.
   No staging credentials/deployment were available or used in this change.
 
-Current local validation: **648 JS/TS tests**, **378 Python service tests**, and
+Current local validation: **655 JS/TS tests**, **378 Python service tests**, and
 **15 offline runner-safety tests**; lint/types/build, policy/bundle/OpenAPI drift
 checks pass. Real GitHub Actions results for this follow-up must be recorded
 separately; historical green runs above do not validate this new code.
+
+
+### Provider streaming follow-up
+
+Gemini synthesis/revision now requests `streamGenerateContent?alt=sse` when the
+configured streaming policy is on. The bounded parser handles split UTF-8 and
+SSE frames, excludes thought parts, counts final cumulative usage once (including
+billed thought tokens), and labels missing usage estimated. First **visible
+provider delta** and full completion have separate deadlines. Metadata/thoughts
+cannot satisfy TTFT, and a healthy stream can complete after the TTFT deadline.
+Malformed/oversized/empty/truncated responses never become verified answers;
+transport errors remain conservatively metered. Provider TTFT is metadata only,
+not a public release SLO. Seven streaming adapter tests pass offline. No provisional
+provider delta is exposed: the existing output/ACL/persistence release gate still
+buffers the final result before verified SSE fragments. Live AI Gateway streaming
+compatibility/latency remains unmeasured.

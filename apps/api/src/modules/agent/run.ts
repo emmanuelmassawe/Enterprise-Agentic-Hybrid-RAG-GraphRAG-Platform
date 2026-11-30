@@ -372,6 +372,11 @@ export async function runReadOnlyAgent(
               ? policy.synthesize.temperature
               : 0,
           maxOutputTokens,
+          stream:
+            policy.synthesize.stream &&
+            (machine.state === "synthesize" || machine.state === "revise"),
+          ttftTimeoutMs: policy.synthesize.ttftTimeoutMs,
+          maxResponseChars: policy.execution.maxAnswerChars * 2,
           timeoutMs: Math.min(timeoutMs, remaining()),
           signal,
           retry: false,
@@ -397,6 +402,9 @@ export async function runReadOnlyAgent(
         meta: {
           state: machine.state,
           usageEstimated: result.usageEstimated ?? false,
+          ...(result.providerTtftMs === undefined
+            ? {}
+            : { providerTtftMs: result.providerTtftMs }),
         },
       });
       measured = true;

@@ -1,3 +1,6 @@
+import { GeminiError, estimateTokens } from "./gemini-common.js";
+export { GeminiError, estimateTokens } from "./gemini-common.js";
+import { generateGeminiStream } from "./gemini-stream.js";
 import type {
   EmbeddingProvider,
   EmbeddingUsage,
@@ -53,11 +56,6 @@ function truncateAndNormalize(
   const norm = Math.sqrt(sum);
   if (norm === 0) return truncated.map(() => 0);
   return truncated.map((v) => v / norm);
-}
-
-/** Rough token estimate for metering when a provider reports none. */
-export function estimateTokens(text: string): number {
-  return Math.max(1, Math.ceil(text.length / 4));
 }
 
 export class GeminiEmbeddingProvider implements EmbeddingProvider {
@@ -160,21 +158,6 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
   }
 }
 
-export class GeminiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = "GeminiError";
-  }
-
-  /** Transient codes that the quota governor may retry (§13.2). */
-  get retryable(): boolean {
-    return this.status === 429 || this.status >= 500;
-  }
-}
-
 export class GeminiLlmProvider implements LlmProvider {
   constructor(
     private readonly config: Pick<
@@ -198,6 +181,16 @@ export class GeminiLlmProvider implements LlmProvider {
       },
     };
     if (req.system) body.systemInstruction = { parts: [{ text: req.system }] };
+
+    if (req.stream)
+      return generateGeminiStream({
+        req,
+        body,
+        fetchImpl,
+        apiKey: this.config.apiKey,
+        url: `${this.config.baseUrl.replace(/\/$/, "")}/${EMBED_PATH}/${req.model}:streamGenerateContent?alt=sse`,
+        timeoutMs: req.timeoutMs ?? this.config.timeoutMs ?? 30000,
+      });
 
     const res = await fetchImpl(
       `${this.config.baseUrl.replace(/\/$/, "")}/${EMBED_PATH}/${req.model}:generateContent`,

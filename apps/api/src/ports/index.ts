@@ -371,6 +371,7 @@ export interface EmbeddingProvider {
 export interface LlmResult {
   usageEstimated?: boolean;
   text: string;
+  providerTtftMs?: number;
   provider: string;
   model: string;
   inputTokens: number;
@@ -380,6 +381,10 @@ export interface LlmResult {
 }
 
 export interface LlmRequest extends ProviderCallOptions {
+  /** Provider streaming is buffered until application safety/ACL verification. */
+  stream?: boolean;
+  ttftTimeoutMs?: number;
+  maxResponseChars?: number;
   model: string;
   system?: string;
   prompt: string;

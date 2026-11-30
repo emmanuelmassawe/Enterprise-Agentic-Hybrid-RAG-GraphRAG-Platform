@@ -62,7 +62,13 @@ An SSE status/header is not a token and cannot prove a TTFT SLO.
 
 ## Acceptance boundaries
 
-This intentionally does **not** claim raw provider streaming or <3s TTFT. Route
+Gemini synthesis now uses bounded provider SSE with separate first-visible-delta
+and completion deadlines; thought parts remain private and cumulative billed
+usage is counted once. The port returns the buffered result, not callbacks that
+could publish unverified data. Split UTF-8/SSE frames, malformed/empty/oversized
+streams, cancellation, thought-only TTFT timeout and slow healthy completion are
+covered offline. This does **not** claim raw public provider-token streaming or
+<3s verified-output TTFT. Route
 classification and query embedding are still sequential in the audited tool
 flow. The current degraded path is conservative, not every availability-oriented
 skip-GRADE/VERIFY/HTTP-503 combination in §15.3. Changing those requires an
