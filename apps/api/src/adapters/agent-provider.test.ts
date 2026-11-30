@@ -16,6 +16,20 @@ const quota = () =>
     random: () => 0,
   });
 describe("agent provider boundaries", () => {
+  it("classifies malformed HTTP JSON as non-transport without echoing content", async () => {
+    const provider = new GeminiLlmProvider({
+      baseUrl: "https://gateway.invalid",
+      apiKey: "test",
+      fetchImpl: async () => new Response("PRIVATE invalid JSON"),
+    });
+    await expect(
+      provider.generate({ model: "configured", prompt: "test" }),
+    ).rejects.toMatchObject({
+      message: "invalid provider JSON",
+      transportFailure: false,
+      retryable: false,
+    });
+  });
   it("uses Gemini JSON mode and propagates caller cancellation and output limits", async () => {
     let sent: RequestInit | undefined;
     const provider = new GeminiLlmProvider({

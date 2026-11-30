@@ -51,7 +51,7 @@ export async function generateGeminiStream(options: {
     !Number.isSafeInteger(req.ttftTimeoutMs) ||
     req.ttftTimeoutMs! < 1
   )
-    throw new GeminiError(400, "invalid stream budget");
+    throw new GeminiError(400, "invalid stream budget", false);
   const controller = new AbortController();
   const signal = AbortSignal.any([
     controller.signal,
@@ -88,7 +88,7 @@ export async function generateGeminiStream(options: {
       !response.headers.get("content-type")?.includes("text/event-stream") ||
       !response.body
     )
-      throw new GeminiError(502, "stream response required");
+      throw new GeminiError(502, "stream response required", false);
     reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let pending = "",
@@ -102,7 +102,12 @@ export async function generateGeminiStream(options: {
       const raw = data.join("\n");
       data = [];
       if (raw === "[DONE]") return;
-      const parsed = Frame.parse(JSON.parse(raw));
+      let parsed: z.infer<typeof Frame>;
+      try {
+        parsed = Frame.parse(JSON.parse(raw));
+      } catch {
+        throw new GeminiError(502, "invalid provider frame", false);
+      }
       const candidate = parsed.candidates?.[0];
       for (const part of candidate?.content?.parts ?? [])
         if (part.thought === true) {
@@ -120,7 +125,7 @@ export async function generateGeminiStream(options: {
         }
         text += delta;
         if (text.length > maxChars)
-          throw new GeminiError(502, "stream output budget exceeded");
+          throw new GeminiError(502, "stream output budget exceeded", false);
       }
       if (candidate?.finishReason) finishReason = candidate.finishReason;
       if (parsed.usageMetadata) usage = { ...usage, ...parsed.usageMetadata };
@@ -136,7 +141,7 @@ export async function generateGeminiStream(options: {
       if (next.done) break;
       bytes += next.value.byteLength;
       if (bytes > Math.max(65536, maxChars * 16))
-        throw new GeminiError(502, "stream frame budget exceeded");
+        throw new GeminiError(502, "stream frame budget exceeded", false);
       pending += decoder.decode(next.value, { stream: true });
       let newline: number;
       while ((newline = pending.indexOf("\n")) !== -1) {
@@ -148,9 +153,9 @@ export async function generateGeminiStream(options: {
     if (pending) line(pending.replace(/\r$/, ""));
     frame();
     if (firstTokenMs === undefined)
-      throw new GeminiError(502, "empty provider stream");
+      throw new GeminiError(502, "empty provider stream", false);
     if (finishReason !== "STOP")
-      throw new GeminiError(502, "incomplete provider stream");
+      throw new GeminiError(502, "incomplete provider stream", false);
     return {
       text,
       provider: "gemini",
@@ -172,7 +177,11 @@ export async function generateGeminiStream(options: {
   } catch (error) {
     if (error instanceof GeminiError) throw error;
     // Never include SSE, JSON, decoder or transport errors that can echo content.
-    throw new GeminiError(signal.aborted ? 504 : 502, "provider stream failed");
+    throw new GeminiError(
+      signal.aborted ? 504 : 502,
+      "provider stream failed",
+      signal.aborted || !(error instanceof TypeError),
+    );
   } finally {
     clearTimeout(firstTokenTimer);
     signal.removeEventListener("abort", cancelReader);

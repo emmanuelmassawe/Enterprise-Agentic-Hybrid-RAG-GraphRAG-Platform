@@ -630,6 +630,16 @@ describe("conservative literal-passage degradation", () => {
     );
     expect((await h.run()).answer.abstained).toBe(true);
   });
+  it("cannot promote provider protocol errors through transport fallback", async () => {
+    const h = harness((req) => {
+      if (req.prompt.includes("Task: Answer ONLY"))
+        throw Object.assign(new Error("invalid provider frame"), {
+          transportFailure: false,
+        });
+      return reply(req);
+    });
+    expect((await h.run()).answer.abstained).toBe(true);
+  });
   it("respects disabled fallback and exhausted paid-call budgets", async () => {
     const h = harness((req) => {
       if (req.prompt.includes("Task: Answer ONLY")) throw new Error("offline");

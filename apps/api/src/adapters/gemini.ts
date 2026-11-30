@@ -131,7 +131,9 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
         // Never include the response body: it can echo prompt content (§12.4).
         throw new GeminiError(res.status, "embedding request failed");
       }
-      const json = (await res.json()) as {
+      const json = (await res.json().catch(() => {
+        throw new GeminiError(502, "invalid provider JSON", false);
+      })) as {
         embeddings?: Array<{ values?: number[] }>;
       };
       const embeddings = json.embeddings ?? [];
@@ -209,7 +211,9 @@ export class GeminiLlmProvider implements LlmProvider {
     );
     if (!res.ok) throw new GeminiError(res.status, "generate request failed");
 
-    const json = (await res.json()) as {
+    const json = (await res.json().catch(() => {
+      throw new GeminiError(502, "invalid provider JSON", false);
+    })) as {
       candidates?: Array<{
         content?: { parts?: Array<{ text?: string; thought?: boolean }> };
         finishReason?: string;

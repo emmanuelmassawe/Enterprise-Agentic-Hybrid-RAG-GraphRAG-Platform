@@ -425,6 +425,11 @@ export async function runReadOnlyAgent(
       // conservative, explicitly estimated event rather than claiming $0.
       if (
         !measured &&
+        !(
+          error instanceof Error &&
+          "transportFailure" in error &&
+          error.transportFailure === false
+        ) &&
         kind === "llm" &&
         ["grade", "synthesize", "verify", "revise"].includes(machine.state)
       )

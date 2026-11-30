@@ -7,6 +7,7 @@ export class GeminiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly transportFailure = true,
   ) {
     super(message);
     this.name = "GeminiError";
@@ -14,6 +15,6 @@ export class GeminiError extends Error {
 
   /** Transient codes that the quota governor may retry (§13.2). */
   get retryable(): boolean {
-    return this.status === 429 || this.status >= 500;
+    return this.transportFailure && (this.status === 429 || this.status >= 500);
   }
 }

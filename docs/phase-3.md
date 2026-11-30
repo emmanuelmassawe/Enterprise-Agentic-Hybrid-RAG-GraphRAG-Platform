@@ -343,10 +343,10 @@ security/release decisions, conservative limits and what is not claimed.
   Missing manifest/secrets/baselines cannot silently become a passing live test.
   No staging credentials/deployment were available or used in this change.
 
-Current local validation: **655 JS/TS tests**, **378 Python service tests**, and
+Current local validation: **657 JS/TS tests**, **378 Python service tests**, and
 **15 offline runner-safety tests**; lint/types/build, policy/bundle/OpenAPI drift
-checks pass. Real GitHub Actions results for this follow-up must be recorded
-separately; historical green runs above do not validate this new code.
+checks pass. The latest implementation CI evidence is recorded below; historical
+green runs are not substituted for live staging acceptance.
 
 
 ### Provider streaming follow-up
@@ -363,3 +363,31 @@ not a public release SLO. Seven streaming adapter tests pass offline. No provisi
 provider delta is exposed: the existing output/ACL/persistence release gate still
 buffers the final result before verified SSE fragments. Live AI Gateway streaming
 compatibility/latency remains unmeasured.
+
+
+### GitHub Actions evidence (2026-11-29)
+
+- Memory/lifecycle/evaluator implementation `f4280b5`: CI
+  [46374817663](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46374817663),
+  all four jobs passed.
+- Provider SSE implementation `d098c9b`: CI
+  [46375687264](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46375687264),
+  all four jobs passed: JS lint/typecheck/build/tests; Python ruff/pyright/pytest;
+  PostgreSQL migrations/idempotency/schema/RLS/filtered ANN; static/secret gates.
+  Three ANN builds reported production recall 1.000 against unchanged >=0.800.
+- Manual nightly dispatch on `f4280b5`:
+  [46375012700](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46375012700)
+  passed its offline fixture/evaluator safety job. **Live staging was skipped**,
+  not passed. No paid staging/provider acceptance is claimed.
+- A subsequent hardening change distinguishes provider protocol/JSON/unfinished
+  stream errors from transport failures, preventing literal-passage fallback or
+  quota retries for invalid provider output. Offline regression tests cover the
+  adapter classification and real orchestration fallback boundary.
+
+Outstanding implementation/acceptance work remains explicit: sequential route/
+embedding dispatch, the full availability-oriented degraded ladder, new direct-
+Neon lifecycle/concurrency integration, protected staging deployment, seeded
+synthetic corpus and real gold IDs, reviewed baseline, live adversarial/benign
+quality and latency measurement, and non-estimated provider accounting/calibration.
+Embedding accounting currently remains estimated and will correctly fail the
+strict live evaluator. Phase 3 is **not accepted complete** by these CI runs.
