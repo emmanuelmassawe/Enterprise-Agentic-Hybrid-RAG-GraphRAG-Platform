@@ -237,6 +237,7 @@ export function createApiDeps(options: CreateDepsOptions): ApiDeps {
     overrides.backend ??
     createNeonBackend(env.DATABASE_URL ?? "", {
       lexicalAdapter: env.LEXICAL_ADAPTER ?? "tsvector",
+      annCandidateMultiplier: loaded.retrieval.annCandidateMultiplier,
       // Wiring the graph factory here rather than in `routes/search.ts` keeps the
       // per-tenant client construction inside the adapters layer (§18).
       ...(graphApi ? { graph: graphApi } : {}),

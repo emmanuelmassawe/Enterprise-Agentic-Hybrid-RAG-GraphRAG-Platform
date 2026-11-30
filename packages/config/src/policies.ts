@@ -58,6 +58,7 @@ export interface HitlPolicy {
 export interface RetrievalPolicy {
   version: number;
   vectorK: number;
+  annCandidateMultiplier: number;
   bm25K: number;
   graphK: number;
   rrfK: number;

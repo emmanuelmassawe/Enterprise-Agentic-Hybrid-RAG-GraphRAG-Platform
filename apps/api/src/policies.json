@@ -3,6 +3,7 @@
   "retrieval": {
     "version": 1,
     "vectorK": 40,
+    "annCandidateMultiplier": 4,
     "bm25K": 40,
     "graphK": 20,
     "rrfK": 60,

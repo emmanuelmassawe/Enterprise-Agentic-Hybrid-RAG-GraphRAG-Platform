@@ -7,7 +7,7 @@
  * for retrieval and of `entities.embedding` for entity linking alike.
  */
 
-import { sql } from "kysely";
+import { sql, type RawBuilder } from "kysely";
 import type { TenantDb } from "./tenant.js";
 
 /**
@@ -29,7 +29,9 @@ import type { TenantDb } from "./tenant.js";
  * index fits the default budget and 1x/8x measure identically — we set 8 because
  * a production corpus will not fit, and raising it never hurts recall.
  */
-export const FILTERED_ANN_GUCS: ReadonlyArray<readonly [name: string, value: string]> = [
+export const FILTERED_ANN_GUCS: ReadonlyArray<
+  readonly [name: string, value: string]
+> = [
   ["hnsw.iterative_scan", "relaxed_order"],
   ["hnsw.scan_mem_multiplier", "8"],
 ];
@@ -56,4 +58,31 @@ export function renderFilteredAnnGucSql(): string {
 
 export async function enableIterativeScan(tx: TenantDb): Promise<void> {
   await sql.raw(renderFilteredAnnGucSql()).execute(tx);
+}
+
+/** Bound fan-out before I/O; the multiplier is supplied by retrieval policy. */
+export function annCandidateLimit(k: number, multiplier: number): number {
+  if (
+    !Number.isSafeInteger(k) ||
+    k < 1 ||
+    k > 1000 ||
+    !Number.isSafeInteger(multiplier) ||
+    multiplier < 1 ||
+    multiplier > 8
+  )
+    throw new Error("invalid_ann_candidate_budget");
+  return k * multiplier;
+}
+
+/** pgvector relaxed_order does not supply globally sorted results. Force a
+ * materialization barrier and a real outer sort before the final top-k cut.
+ * `+ 0` is necessary on PostgreSQL 17+; all authorization stays inside candidates.
+ */
+export function orderedAnnCandidates<Row>(
+  candidates: RawBuilder<Row>,
+  k: number,
+): RawBuilder<Row> {
+  annCandidateLimit(k, 1);
+  return sql<Row>`with relaxed_candidates as materialized (${candidates})
+    select * from relaxed_candidates order by distance + 0, id limit ${k}`;
 }

@@ -85,7 +85,7 @@ jobs:
           if [ "$rc" -eq 0 ]; then
             # Surface the measured numbers as annotations: the run archive needs a
             # host this environment cannot reach, annotations do not.
-            grep -E "filtered ANN recall@|schema contract: ALL OK|ALL DB TESTS PASSED" /tmp/db-test.log \
+            grep -E "filtered ANN recall@|filtered ANN raw relaxed|schema contract: ALL OK|ALL DB TESTS PASSED" /tmp/db-test.log \
               | while IFS= read -r line; do echo "::notice title=db-test::$line"; done
           fi
           if [ "$rc" -ne 0 ]; then

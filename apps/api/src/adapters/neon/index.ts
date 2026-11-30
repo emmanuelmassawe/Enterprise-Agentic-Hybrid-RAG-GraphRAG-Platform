@@ -45,7 +45,7 @@ export interface NeonBackendOptions extends RetrievalAdapterOptions {
 
 export function createNeonBackend(
   connectionString: string,
-  opts: NeonBackendOptions = { lexicalAdapter: "tsvector" },
+  opts: NeonBackendOptions,
 ): NeonBackend {
   const db = new Kysely<Database>({
     dialect: new NeonPoolDialect({ connectionString, max: opts.poolMax ?? 3 }),
@@ -65,7 +65,7 @@ export function createNeonBackend(
     health: createNeonHealthStore(db),
     // Entity linking lives in Neon, not Neo4j (§8.1): it is on the search hot
     // path and must survive a graph rebuild (§4.4 rule 1).
-    entities: createNeonEntityLinkerFactory(db),
+    entities: createNeonEntityLinkerFactory(db, opts.annCandidateMultiplier),
     ...(opts.graph ? { graph: opts.graph } : {}),
     destroy: async () => {
       await db.destroy();

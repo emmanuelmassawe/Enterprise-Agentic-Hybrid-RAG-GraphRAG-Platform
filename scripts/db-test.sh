@@ -112,9 +112,16 @@ else
   run_owner -f - < "$TESTS_DIR/ann_corpus_drop.sql"
   run_owner -f - < "$TESTS_DIR/ann_corpus.sql"
 
-  log "measuring filtered ANN recall as app_user"
+  # Fixed number of independent graph builds, not retry-until-green. Every
+  # build must pass >=0.800 on its own; any failure remains sticky.
   ann_rc=0
-  run_app -f - < "$TESTS_DIR/filtered_ann_recall.sql" || ann_rc=$?
+  for build in 1 2 3; do
+    if [[ "$build" -gt 1 ]]; then
+      run_owner -c 'REINDEX INDEX chunks_embedding_hnsw; ANALYZE chunks;'
+    fi
+    log "measuring filtered ANN recall as app_user (independent HNSW build $build/3)"
+    run_app -f - < "$TESTS_DIR/filtered_ann_recall.sql" || ann_rc=$?
+  done
 
   # Always drop it, pass or fail: 2000 leftover chunks would starve the ANN
   # assertion in rls_leakage.sql on the next run against the same database.

@@ -1,6 +1,14 @@
 import { sql, type Kysely } from "kysely";
-import type { EntityLinker, LinkedEntity, TenantScope } from "../../../ports/index.js";
-import { enableIterativeScan } from "../ann.js";
+import type {
+  EntityLinker,
+  LinkedEntity,
+  TenantScope,
+} from "../../../ports/index.js";
+import {
+  enableIterativeScan,
+  annCandidateLimit,
+  orderedAnnCandidates,
+} from "../ann.js";
 import type { Database } from "../schema.js";
 import { withTenantReadOnly } from "../tenant.js";
 import { halfvecLiteral } from "./retrieval.js";
@@ -47,6 +55,7 @@ export class NeonEntityLinker implements EntityLinker {
   constructor(
     private readonly db: Kysely<Database>,
     private readonly scope: TenantScope,
+    private readonly candidateMultiplier: number,
   ) {}
 
   async link(params: {
@@ -59,6 +68,7 @@ export class NeonEntityLinker implements EntityLinker {
     // Postgres for `similarity(x, '')` would return rows ordered by noise.
     if (query.length === 0) return [];
     const k = Math.max(1, Math.floor(params.k));
+    const candidateLimit = annCandidateLimit(k, this.candidateMultiplier);
 
     const embedding = params.embedding;
     // A zero vector is "no embedding" for this purpose: cosine against it is
@@ -118,25 +128,22 @@ export class NeonEntityLinker implements EntityLinker {
           order by score desc, e.id
           limit ${k}
         ),
-        semantic as (
-          select e.id,
-                 e.type,
-                 e.canonical_name,
-                 false as matched_exact,
-                 1 - (e.embedding <=> ${vector}::halfvec) as score
+        semantic as (${orderedAnnCandidates(
+          sql`
+          select e.id, e.type, e.canonical_name, false as matched_exact,
+                 e.embedding <=> ${vector}::halfvec as distance
           from entities e
-          where ${vector}::halfvec is not null
-            and e.tenant_id = ${tenantId}
-            and e.embedding is not null
+          where ${vector}::halfvec is not null and e.tenant_id = ${tenantId} and e.embedding is not null
           order by e.embedding <=> ${vector}::halfvec
-          limit ${k}
-        ),
+          limit ${candidateLimit}`,
+          k,
+        )}),
         combined as (
           select id, type, canonical_name, matched_exact, score,
                  true as matched_lexical, false as matched_semantic
           from lexical
           union all
-          select id, type, canonical_name, matched_exact, score,
+          select id, type, canonical_name, matched_exact, 1 - distance as score,
                  false as matched_lexical, true as matched_semantic
           from semantic
         )
@@ -197,8 +204,12 @@ export function normalizeEntityName(name: string): string {
     .trim();
 }
 
-export function createNeonEntityLinkerFactory(db: Kysely<Database>) {
+export function createNeonEntityLinkerFactory(
+  db: Kysely<Database>,
+  candidateMultiplier: number,
+) {
   return {
-    forTenant: (scope: TenantScope): EntityLinker => new NeonEntityLinker(db, scope),
+    forTenant: (scope: TenantScope): EntityLinker =>
+      new NeonEntityLinker(db, scope, candidateMultiplier),
   };
 }
