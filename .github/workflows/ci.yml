@@ -69,6 +69,7 @@ jobs:
       PG_TEST_CONTAINER: platform-pg-ci
       PG_TEST_REUSE: "1"   # the second run must hit the SAME database
       APP_DB_PASSWORD: ci-only-password
+      PG_TEST_PORT: "55432" # loopback only, disposable container; no Neon secrets
     steps:
       - uses: actions/checkout@v4
       - name: Pull the database image
@@ -101,6 +102,21 @@ jobs:
           exit "$rc"
       - name: Re-run against the same database (migrations must be idempotent)
         run: bash scripts/db-test.sh
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build conversation SQL store dependencies
+        run: pnpm --filter @platform/api^... build
+      - name: Multi-session history, deletion, retention and admission races
+        env:
+          # Fixed synthetic credentials for this job's disposable loopback DB.
+          # The test guard rejects any other CI endpoint and never uses secrets.
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:55432/app
+          POSTGRES_TEST_CONFIRM: ISOLATED_CI_ONLY
+        run: pnpm --filter @platform/api exec vitest run --config vitest.neon.config.ts
       - name: Record the server version and remove the container
         if: always()
         run: |

@@ -1,7 +1,8 @@
 # Phase 3 — implementation status
 
 Status: **read-only orchestration/tools, provenance-aware conversation memory,
-retention/reconciliation, verified-output SSE and staging eval infrastructure
+retention/reconciliation, budgeted route/embedding overlap, safe degradation
+endpoints, verified-output SSE and staging eval infrastructure
 implemented. Phase-3 measured acceptance is NOT complete.**
 
 ## Implemented
@@ -105,9 +106,11 @@ implemented. Phase-3 measured acceptance is NOT complete.**
   it is not a claim of exactly-once provider billing or network delivery. Running,
   failed and expired keys conflict; a new attempt requires a new key. There is no
   automatic restart or resumable Last-Event-ID event log.
-- Router and query embedding currently run sequentially. Gemini provider SSE and
-  verified-output token delivery are implemented, but TTFT latency has not been
-  measured against staging; do not claim the p95 TTFT SLO from offline tests. Chitchat without evidence currently abstains conservatively.
+- Route classification and guarded first-turn query embedding overlap, with
+  single-flight paid accounting. Memory-dependent/flagged requests retain the
+  serial path. Gemini provider SSE and verified-output token delivery are
+  implemented, but staging TTFT remains unmeasured. Chitchat without evidence
+  currently abstains conservatively.
 - The router may propose an initial catalog tool; metadata-only results can
   select another bounded audited read. It is not free-form ReAct or arbitrary
   parallel planning. There is **no** side-effect execution or approval/resume
@@ -122,15 +125,18 @@ implemented. Phase-3 measured acceptance is NOT complete.**
   Offline tests do not establish live groundedness, ASR=0, benign FP<1%, Tier-0
   p95<10ms, Tier-1 rate<=10%, or p95 TTFT<3s. No empty-gold placeholder is scored.
 - No new live R2/Gemini/Cloudflare/Neo4j evaluation or deployment was performed.
-  The historical opt-in Neon SQL workflow passed before these follow-ups. A
+  A new direct-Neon lifecycle/retention run now passes (see the lifecycle
+  evidence below), but this is SQL/TCP validation, not deployed model acceptance. A
   protected `staging-evals` environment, synthetic corpus manifest/actual gold
   IDs, distinct staging users and reviewed baselines are still needed; setup is
   documented in `evals/staging/README.md`. Billing/console/email decisions from
   §22 still apply before Phase 4/production.
-- The full availability-oriented §15.3 ladder and **unverified public** token
-  streaming remain intentionally incomplete. Transport errors can safely fall back to guarded
-  literal passages under lowered budgets; malformed/unsafe results never do.
-  No required safety checks were removed to manufacture latency results.
+- The safe §15.3 ladder is implemented/tested: real graph/rerank failures retain
+  search fallback, remaining paid GRADE/VERIFY can be skipped only by reducing
+  output to guarded literal passages, and exhausted retrieval dependencies become
+  HTTP 503 + Retry-After in explicit JSON mode or a terminal retry-advised SSE
+  error after headers. Raw **unverified public** tokens are deliberately never
+  emitted. No required output/ACL check is skipped to manufacture availability.
 
 ## Persistence and HTTP behavior
 
@@ -320,9 +326,9 @@ security/release decisions, conservative limits and what is not claimed.
 - Verified-output SSE fragments concatenate exactly to `done.answer`, including
   replay with no duplicate provider call. These are NOT first-provider-token
   events; real staging TTFT must be measured against the actual release policy.
-- Literal source-passage fallback only after model transport failure, with zero
-  claimed confidence, explicit degradation, output guards, current ACL checks and
-  lowered budgets. Invalid drafts/guard errors/cancellation are never fallback
+- Literal source-passage fallback after model transport failure or denied paid/
+  step reservations, with zero claimed confidence, explicit degradation, output
+  guards, current ACL checks and lowered budgets. Invalid drafts/guard errors/cancellation are never fallback
   answers. Graph/rerank flags continue to describe actual dependency failures.
 - Six tiny deterministic synthetic PDFs (hidden rendering-mode-3 text, forged
   role, encoded instructions, image exfiltration, tenant spoof, benign control)
@@ -343,7 +349,7 @@ security/release decisions, conservative limits and what is not claimed.
   Missing manifest/secrets/baselines cannot silently become a passing live test.
   No staging credentials/deployment were available or used in this change.
 
-Current local validation: **657 JS/TS tests**, **378 Python service tests**, and
+Current validation: **679 JS/TS tests**, **378 Python service tests**, and
 **15 offline runner-safety tests**; lint/types/build, policy/bundle/OpenAPI drift
 checks pass. The latest implementation CI evidence is recorded below; historical
 green runs are not substituted for live staging acceptance.
@@ -384,10 +390,149 @@ compatibility/latency remains unmeasured.
   quota retries for invalid provider output. Offline regression tests cover the
   adapter classification and real orchestration fallback boundary.
 
-Outstanding implementation/acceptance work remains explicit: sequential route/
-embedding dispatch, the full availability-oriented degraded ladder, new direct-
-Neon lifecycle/concurrency integration, protected staging deployment, seeded
-synthetic corpus and real gold IDs, reviewed baseline, live adversarial/benign
-quality and latency measurement, and non-estimated provider accounting/calibration.
+Outstanding measured acceptance work remains explicit: protected staging
+deployment, seeded synthetic corpus and real gold IDs, reviewed baselines, live
+adversarial/benign quality and latency measurement, and non-estimated provider
+accounting/calibration. The later overlap/degradation follow-up below addresses
+the former sequential first-turn dispatch and remaining safe ladder endpoints.
 Embedding accounting currently remains estimated and will correctly fail the
 strict live evaluator. Phase 3 is **not accepted complete** by these CI runs.
+
+
+## Lifecycle and retention: real PostgreSQL and Neon follow-up
+
+PR #8 was merged before this follow-up; implementation/tests continue on the same
+working branch in [PR #9](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/pull/9).
+
+Six additional direct-connection cases extend the SQL suite from six to **12**:
+
+- bounded newest-first completed history, invalid-limit rejection, same-tenant
+  non-owner and cross-tenant history/deletion denial;
+- atomic inactive-conversation deletion with message/step cleanup, exactly one
+  success audit, repeat-delete rejection, and retained append-only usage;
+- active-lease deletion conflict without partial removal or a success audit;
+- simultaneous admission/deletion on separate connections, both dispatch orders,
+  eight iterations, accepting only the two serializable outcomes and no orphans;
+- tenant-local 30-day retention, old terminal runs/messages/steps/guards and orphan
+  messages removed, stale leases failed with estimated usage, live work/recent
+  guards/other tenants/billing/audit preserved, and idempotent second sweep;
+- two simultaneous bounded `SKIP LOCKED` maintenance batches, no double deletion,
+  exact remaining backlog and invalid cutoff/batch rejection.
+
+The ordinary CI database job now runs this same SQL suite as non-bypass
+`app_user` on two distinct PostgreSQL sessions after migrations/RLS/ANN checks.
+The disposable database is published **only to loopback**, never 0.0.0.0. The
+extra test target is a fixed synthetic-credential CI endpoint, requires explicit
+`ISOLATED_CI_ONLY` plus GitHub Actions, and rejects arbitrary hosts, ports, database
+names, options and ambiguous confirmations. Four no-network guard regressions
+cover this exception and the unchanged explicit direct-TLS Neon requirements.
+The manual Neon runner still hides all raw diagnostics and generates a fresh
+masked application-role password. No credentials were copied into source or docs.
+
+Evidence on implementation commit `5ba0be2ec430574173e1e717d2a6ac0c28292894`:
+
+- [CI 46377582012](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46377582012):
+  **all four jobs PASS**, including the 12-case multi-session lifecycle suite,
+  migration rerun/schema/RLS and unchanged filtered-ANN gates.
+- [Neon testing 46377717525](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46377717525):
+  **PASS**: migrations/schema/RLS, same-database rerun and all 12 direct-Neon
+  lifecycle/concurrency SQL cases. Explicit testing-only dispatch through GitHub
+  Actions; ANN deliberately skipped there, still checked by ordinary CI.
+- Two preceding CI attempts caught fixture defects (two active runs in one
+  conversation, then an ambiguous UUID/text fixture parameter). Those runs failed;
+  fixtures were corrected without weakening admission rules or assertions.
+
+This closes the missing direct-Neon history/delete/retention SQL evidence, not
+HTTP/deployed-Worker transport, model quality, provider billing or latency SLOs.
+The successful fixture cleanup does not prove rotation of any previously shared
+owner credential; that remains an operator responsibility. No frequent keep-alive
+cron or paid model evaluation was introduced. Phase 3 is still **not accepted
+complete**; the implementation and staging blockers above remain.
+
+
+## Budgeted overlap and safe ladder completion
+
+[ADR-0020](adr/0020-budgeted-embedding-overlap-and-safe-degradation.md) defines the
+release/accounting policy for implementation commit `d7e859b`:
+
+- Guarded, unflagged first-turn query embedding overlaps the router. Input and
+  price/cost reservations happen before dispatch. The run-scoped normalized
+  query/task promise is shared with search: one call/reservation/event, including
+  failed promises (no hidden retry). Cache hits avoid paid preparation; changed
+  queries cost separately. Unused speculation remains metered. No document/tool
+  reads or model-selected argument embeddings happen before the audited boundary.
+  Flagged/memory-dependent/zero-tool-budget requests skip speculation.
+- Interdependent provider barriers prove real overlap offline, not merely faster
+  fake timestamps. Tests cover shared/changed/failed queries, aborted/closed runs,
+  missing prices, reservation denial and nonfinite/negative/excess usage. Invalid
+  tools remain denied; an otherwise safe original-query embedding can have been
+  bought before their proposal arrives. This deliberate bounded cost is not a
+  claim of zero paid work on every denied request.
+- Safe degraded stages: actual graph/rerank failures retain vector/BM25 + RRF;
+  a model transport failure or denied paid/step reservation can skip remaining
+  paid GRADE/VERIFY only by rebuilding literal passages (never using the draft).
+  Passage count/character limits reduce the final context/output. Output guards,
+  exact citations, current ACL/hash/version checks, lowered ceilings, durable
+  accounting and completion still gate release. Cancellation, malformed output,
+  guard/policy denial and expired wall time remain fail-closed.
+- A combined orchestration regression exercises all five applicable ladder flags
+  and proves no synthesis/verification call or unverified candidate is published.
+  Lookup requests do not falsely claim a dropped graph channel, and real channel
+  contributions are never relabelled as failures.
+- If both primary retrieval dependencies fail with no authorized result, retain
+  accounting and `degraded[]` on the failed run without an assistant message.
+  The default open SSE stream emits `degraded` then terminal `error` with policy
+  retry advice, not a token/done. Explicit `Accept: application/json` uses the same
+  execution/persistence/authorization path and returns HTTP **503 + Retry-After**.
+  Admission/storage failure before SSE gets the same HTTP retry header. Healthy
+  no-evidence results still abstain; they are not fabricated dependency outages.
+- Updated generated OpenAPI and event contract cover JSON negotiation and retry
+  hints. Failed idempotency keys remain fenced; a new attempt needs a new key.
+  Failed-run degradation persistence is checked in embedded PostgreSQL and the
+  now **13-case** direct-connection suite.
+
+Local full gate: lint/typecheck/build and **679 JS/TS tests** (API **450**), policy/
+Worker bundle/OpenAPI drift checks and **15 script safety tests** pass. Python
+service code is unchanged; its **378 tests** remain part of CI. GitHub Actions
+results for this exact follow-up are recorded separately, not inferred from older
+runs. Offline gates cannot establish the live acceptance criteria below.
+
+### Final acceptance boundary (not a completion certificate)
+
+| Requirement | Repository implementation / evidence | Live acceptance |
+| --- | --- | --- |
+| Router, state machine, nested budgets, bounded read-only tools | Implemented; orchestration, risk/audit/cap and overlap regressions | Model routing quality unmeasured |
+| Conversation memory, lifecycle, 30-day retention | Current-ACL/provenance checks, owned APIs; real PostgreSQL + direct Neon evidence above | Deployed Worker/transport rollout not performed |
+| Provider SSE, verified output, citations, abstention | Bounded parser + safety/persistence/replay gates; no provisional leaks | p95 verified-token TTFT <3s unmeasured |
+| Tier-0/selective Tier-1/output guards and ingestion scan/quarantine | Offline adversarial-provider controls + actual PDF parser/scanner fixtures | Live tool ASR=0, benign FP<1%, invocation/latency rates unmeasured |
+| Degradation ladder and traces | Safe literal-extract judge skip, real channel fallback, reduced output, HTTP/SSE exhaustion, failed-run flags tested | Deployment failure/load measurement pending |
+| Quality, citation precision, abstention and baseline regressions | Strict executable evaluator and bounded paid/manual/nightly workflows | No seeded staging manifest/reviewed baseline/live report |
+| Paid usage/calibration | Every dispatch reserved and metered, unconfirmed usage explicit | Embedding usage estimated; evaluator intentionally blocks acceptance |
+
+GitHub's environment lookup for `staging-evals` returned HTTP 404 during this
+follow-up; no accessible configured protected staging environment was established.
+No endpoint/corpus/users/baseline or replacement credentials were invented. The
+remaining live work requires the deployment and protected configuration in
+`evals/staging/README.md`, followed by actual smoke/bootstrap review/full load and
+adversarial runs. No stage is marked accepted merely because offline CI is green.
+
+### Overlap/degradation Actions evidence
+
+All evidence below is on the same implementation commit
+`d7e859be01accede41f5d0bc245494efb83ea301`:
+
+- [CI 46380770144](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46380770144):
+  **all four jobs PASS** — JS lint/typecheck/build/tests and policy/OpenAPI checks;
+  Python ruff/pyright/378 tests; real PostgreSQL migrations/schema/RLS/ANN and
+  **13 multi-session SQL cases**; static/runner safety and secret gates.
+- [Neon testing 46381045461](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46381045461):
+  **PASS** — migrations/schema/RLS, same-database rerun and all **13** direct-TCP
+  cases, including failed-run degradation persistence and terminal fencing. This
+  uses the explicitly confirmed testing database via Actions, not production.
+- [Nightly dispatch 46381049904](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46381049904):
+  offline adversarial-fixture/evaluator safety **PASS**; live staging **SKIPPED**.
+  This is deliberately not live quality, safety, latency or billing acceptance.
+
+No provider/staging model calls, synthetic gold IDs, reviewed baselines, latency
+numbers, attack-success/false-positive results or invoice reconciliation were
+fabricated. A green SQL/nightly-offline gate is not the Phase-3 release gate.

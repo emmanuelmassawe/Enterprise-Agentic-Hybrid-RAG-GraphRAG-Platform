@@ -474,7 +474,12 @@
     "fallback": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "maxPassages", "maxChars"],
+      "required": [
+        "enabled",
+        "maxPassages",
+        "maxChars",
+        "retryAfterSeconds"
+      ],
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -488,6 +493,11 @@
           "type": "integer",
           "minimum": 128,
           "maximum": 4000
+        },
+        "retryAfterSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
         }
       }
     }

@@ -52,8 +52,9 @@ An SSE status/header is not a token and cannot prove a TTFT SLO.
   reauthorization, durable metering and atomic completion. Unicode codepoints
   are not split. `done` remains authoritative. Replay follows the same gate and
   performs no new provider dispatch. No provisional model tokens are released.
-- On a model **transport** failure only, a configured endpoint of the degradation
-  ladder may return literal authorized source passages, confidence 0, explicitly
+- On a model **transport** failure, or a denied paid/step reservation as specified
+  by [ADR-0020](0020-budgeted-embedding-overlap-and-safe-degradation.md), the ladder
+  may return literal authorized source passages, confidence 0, explicitly
   labelled not a synthesized answer. It never recycles an invalid draft. Recheck
   lowered degraded budgets, output guards, provenance and current ACLs. Guard or
   policy denial, malformed output, cancellation or exhausted ceilings still
@@ -68,11 +69,12 @@ usage is counted once. The port returns the buffered result, not callbacks that
 could publish unverified data. Split UTF-8/SSE frames, malformed/empty/oversized
 streams, cancellation, thought-only TTFT timeout and slow healthy completion are
 covered offline. This does **not** claim raw public provider-token streaming or
-<3s verified-output TTFT. Route
-classification and query embedding are still sequential in the audited tool
-flow. The current degraded path is conservative, not every availability-oriented
-skip-GRADE/VERIFY/HTTP-503 combination in §15.3. Changing those requires an
-explicit release policy rather than silently disabling grounding/output checks.
+<3s verified-output TTFT. [ADR-0020](0020-budgeted-embedding-overlap-and-safe-degradation.md)
+adds guarded first-turn route/embedding overlap, shared paid-call accounting,
+remaining-paid-judge skip through literal extracts only, and explicit HTTP JSON
+503 / terminal SSE-error semantics. Memory-dependent or flagged queries retain
+the safe serial path. No unverified synthesized output is published merely to
+skip a required judge or manufacture a latency result.
 
 The staging runner measures request-to-first-actual-verified-token, stage/run
 metadata, synthetic closed-extract correctness/citations, abstention, attack

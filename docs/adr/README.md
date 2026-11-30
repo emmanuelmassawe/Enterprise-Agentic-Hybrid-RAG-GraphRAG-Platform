@@ -25,3 +25,4 @@ free number. Format: MADR-lite (Context / Decision / Consequences).
 | [0017](0017-graph-projection-after-searchable.md) | The graph is written after `searchable`, replayed from `extraction.jsonl`, and never blocks search | Accepted |
 | [0018](0018-relaxed-ann-materialized-candidates.md) | Materialize and re-sort a bounded relaxed ANN candidate pool before top-k | Accepted |
 | [0019](0019-conversation-memory-and-verified-streaming.md) | Provenance-preserving conversation memory and verified-output streaming | Accepted implementation; live acceptance pending |
+| [0020](0020-budgeted-embedding-overlap-and-safe-degradation.md) | Budgeted route/query-embedding overlap and safe degradation endpoints | Accepted implementation; live acceptance pending |

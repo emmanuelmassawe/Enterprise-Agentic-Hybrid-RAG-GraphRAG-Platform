@@ -1,3 +1,4 @@
+import { AgentAvailabilityFailure } from "../modules/agent/run.js";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import {
@@ -23,17 +24,24 @@ import {
 
 import { authorizedHistory } from "../modules/conversations/memory.js";
 
-function problemFor(error: unknown): Response {
-  if (error instanceof ConversationError)
-    return problemResponse(
+function problemFor(error: unknown, retryAfterSeconds: number): Response {
+  if (error instanceof ConversationError) {
+    const response = problemResponse(
       error.code,
       undefined,
       error.runId ? { run_id: error.runId } : {},
     );
-  return problemResponse(
+    if (response.status === 503)
+      response.headers.set("retry-after", String(retryAfterSeconds));
+    return response;
+  }
+  const response = problemResponse(
     "service_unavailable",
     "conversation service is temporarily unavailable",
+    { retry_after_s: retryAfterSeconds },
   );
+  response.headers.set("retry-after", String(retryAfterSeconds));
+  return response;
 }
 export function conversationsRouter(deps: ApiDeps): ApiApp {
   const app = new Hono<{ Variables: ApiVariables }>();
@@ -59,7 +67,7 @@ export function conversationsRouter(deps: ApiDeps): ApiApp {
         201,
       );
     } catch (error) {
-      return problemFor(error);
+      return problemFor(error, deps.policies.agent.fallback.retryAfterSeconds);
     }
   });
   app.get("/:conversationId/messages", async (c) => {
@@ -85,7 +93,7 @@ export function conversationsRouter(deps: ApiDeps): ApiApp {
         })),
       });
     } catch (error) {
-      return problemFor(error);
+      return problemFor(error, deps.policies.agent.fallback.retryAfterSeconds);
     }
   });
   app.delete("/:conversationId", async (c) => {
@@ -100,7 +108,7 @@ export function conversationsRouter(deps: ApiDeps): ApiApp {
         .delete(id.data.toLowerCase());
       return c.body(null, 204);
     } catch (error) {
-      return problemFor(error);
+      return problemFor(error, deps.policies.agent.fallback.retryAfterSeconds);
     }
   });
   app.post("/:conversationId/messages", async (c) => {
@@ -126,10 +134,35 @@ export function conversationsRouter(deps: ApiDeps): ApiApp {
         key.data,
       );
     } catch (error) {
-      return problemFor(error);
+      return problemFor(error, deps.policies.agent.fallback.retryAfterSeconds);
     }
     c.header("x-run-id", prepared.run.id);
     c.header("idempotency-replayed", String(!prepared.created));
+    // Explicit JSON negotiation permits a real HTTP 503 after the ladder is
+    // exhausted. An SSE stream already committed to 200 cannot change status;
+    // it uses a terminal error with the same retry hint, never a fake `done`.
+    if (
+      c.req
+        .header("accept")
+        ?.split(",")
+        .some((value) => value.split(";")[0]?.trim() === "application/json")
+    ) {
+      try {
+        const answer = await executeMessage(
+          deps,
+          scope,
+          prepared,
+          async () => {},
+          c.req.raw.signal,
+        );
+        return c.json(answer);
+      } catch (error) {
+        return problemFor(
+          error,
+          deps.policies.agent.fallback.retryAfterSeconds,
+        );
+      }
+    }
     const response = streamSSE(c, async (stream) => {
       const controller = new AbortController();
       stream.onAbort(() => controller.abort());
@@ -182,15 +215,33 @@ export function conversationsRouter(deps: ApiDeps): ApiApp {
             data: { text: points.slice(offset, offset + size).join("") },
           });
         await emit({ event: "done", data: answer });
-      } catch {
+      } catch (error) {
         // No provider/SQL messages or partial drafts cross the SSE boundary.
         await prepared.store
           .fail(prepared.run.id, signal.aborted ? "cancelled" : "run_failed")
           .catch(() => {});
+        if (
+          !signal.aborted &&
+          error instanceof AgentAvailabilityFailure &&
+          error.degraded.length
+        )
+          await emit({
+            event: "degraded",
+            data: { steps: error.degraded },
+          }).catch(() => {});
         if (!signal.aborted)
           await emit({
             event: "error",
-            data: { code: "service_unavailable", requestId: scope.requestId },
+            data: {
+              code: "service_unavailable",
+              requestId: scope.requestId,
+              ...(error instanceof AgentAvailabilityFailure
+                ? {
+                    retryAfterSeconds:
+                      deps.policies.agent.fallback.retryAfterSeconds,
+                  }
+                : {}),
+            },
           }).catch(() => {});
       }
     });
@@ -215,7 +266,7 @@ export function runsRouter(deps: ApiDeps): ApiApp {
         .getRun(id.data.toLowerCase());
       return run ? c.json(publicRun(run)) : problemResponse("not_found");
     } catch (error) {
-      return problemFor(error);
+      return problemFor(error, deps.policies.agent.fallback.retryAfterSeconds);
     }
   });
   return app;

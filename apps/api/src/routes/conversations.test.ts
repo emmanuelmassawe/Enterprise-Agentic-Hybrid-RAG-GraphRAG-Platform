@@ -130,6 +130,106 @@ function setup(respond: (request: LlmRequest) => string = reply) {
 }
 
 describe("conversation and run routes", () => {
+  it("supports explicitly negotiated JSON with the same verified persistence and replay gates", async () => {
+    const h = setup();
+    const id = await h.conversation();
+    const send = async () =>
+      h.app.request(`http://api/v1/conversations/${id}/messages`, {
+        method: "POST",
+        headers: {
+          ...(await headers({}, "json-message")),
+          accept: "application/json",
+        },
+        body: JSON.stringify({ content: "What is the refund policy?" }),
+      });
+    const first = await send();
+    expect(first.status).toBe(200);
+    expect(first.headers.get("content-type")).toContain("application/json");
+    expect(await first.json()).toMatchObject({ ...answer, abstained: false });
+    const calls = h.world.calls.llm;
+    expect((await send()).status).toBe(200);
+    expect(h.world.calls.llm).toBe(calls);
+    expect(h.world.messages).toHaveLength(2);
+  });
+  it.each(["json", "sse"])(
+    "signals exhausted retrieval dependencies in %s without releasing an answer",
+    async (format) => {
+      const h = setup();
+      const id = await h.conversation();
+      h.deps.backend.vector.forTenant = () => ({
+        search: async () => {
+          throw Error("private vector failure");
+        },
+      });
+      h.deps.backend.lexical.forTenant = () => ({
+        adapter: "tsvector",
+        search: async () => {
+          throw Error("private lexical failure");
+        },
+      });
+      const response = await h.app.request(
+        `http://api/v1/conversations/${id}/messages`,
+        {
+          method: "POST",
+          headers: {
+            ...(await headers({}, "outage-message")),
+            accept:
+              format === "json" ? "application/json" : "text/event-stream",
+          },
+          body: JSON.stringify({ content: "What is the refund policy?" }),
+        },
+      );
+      const wire = await response.text();
+      expect(wire).not.toContain("private");
+      if (format === "json") {
+        expect(response.status).toBe(503);
+        expect(response.headers.get("retry-after")).toBe(
+          String(h.deps.policies.agent.fallback.retryAfterSeconds),
+        );
+        expect(JSON.parse(wire)).toMatchObject({
+          code: "service_unavailable",
+          retry_after_s: h.deps.policies.agent.fallback.retryAfterSeconds,
+        });
+      } else {
+        expect(response.status).toBe(200); // already-open stream cannot change HTTP status
+        const parsed = events(wire);
+        expect(
+          parsed.some((e) => e.event === "token" || e.event === "done"),
+        ).toBe(false);
+        expect(parsed.at(-1)).toMatchObject({
+          event: "error",
+          data: {
+            code: "service_unavailable",
+            retryAfterSeconds: h.deps.policies.agent.fallback.retryAfterSeconds,
+          },
+        });
+      }
+      expect(
+        h.world.messages.filter((m) => m.role === "assistant"),
+      ).toHaveLength(0);
+      expect([...h.world.runs.values()][0]?.row.status).toBe("failed");
+      const run = [...h.world.runs.values()][0]!.row;
+      const metadata = await h.get(run.id);
+      expect(await metadata.json()).toMatchObject({
+        status: "failed",
+        degraded: ["retrieval_only"],
+      });
+      expect(h.world.published).toHaveLength(1); // paid accounting survives the failure
+    },
+  );
+  it("returns HTTP 503 with retry advice before streaming if admission/storage is unavailable", async () => {
+    const h = setup();
+    const id = await h.conversation();
+    h.deps.backend.conversations.forTenant = () => {
+      throw Error("private unavailable store");
+    };
+    const response = await h.message(id);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe(
+      String(h.deps.policies.agent.fallback.retryAfterSeconds),
+    );
+    expect(await response.text()).not.toContain("private unavailable");
+  });
   it("requires the gateway marker", async () => {
     const h = setup();
     expect(

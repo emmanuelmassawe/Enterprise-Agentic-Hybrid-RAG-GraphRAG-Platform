@@ -24,6 +24,14 @@ export interface AgentEvidence {
   calibratedScore?: number;
 }
 export interface AgentRetrieval {
+  /** Optional optimization: guarded user-query embedding, never tool dispatch.
+   * Shares per-run reservations/metering and failed/successful results with search.
+   */
+  prepareQuery?(params: {
+    query: string;
+    signal: AbortSignal;
+    reserve: (estimate: StepEstimate) => void;
+  }): Promise<void>;
   /** Drain bounded provider accounting after cancellation, before event flush. */
   settlePaidCalls(): Promise<void>;
   /** All paid subcalls MUST reserve before I/O. No invisible retries. */

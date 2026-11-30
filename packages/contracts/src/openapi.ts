@@ -1,6 +1,7 @@
 import { ReadOnlyToolCallSchema, AgentToolEventSchema } from "./tools.js";
 import {
   AgentRunSchema,
+  AgentAnswerSchema,
   AgentStreamEventSchema,
   ConversationCreateRequestSchema,
   ConversationSchema,
@@ -375,7 +376,7 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           responses: {
             "200": {
               description:
-                "Buffered SSE; errors after headers are error events, not HTTP status changes. Responses are no-store.",
+                "Verified SSE by default; explicit Accept: application/json returns the same persisted answer as JSON. SSE errors after headers are terminal error events (with retry advice for exhausted dependencies), not HTTP status changes. Responses are no-store.",
               headers: {
                 "X-Run-Id": {
                   description: "Run identifier for metadata polling",
@@ -386,6 +387,9 @@ export function buildOpenApiDocument(): Record<string, unknown> {
                 },
               },
               content: {
+                "application/json": {
+                  schema: zodToJsonSchema(AgentAnswerSchema as never),
+                },
                 "text/event-stream": {
                   schema: { type: "string" },
                   "x-event-schema": zodToJsonSchema(
@@ -418,7 +422,15 @@ export function buildOpenApiDocument(): Record<string, unknown> {
               content: problem,
             },
             "503": {
-              description: "Admission/storage unavailable",
+              description:
+                "Admission/storage unavailable, or retrieval dependencies exhausted in JSON mode",
+              headers: {
+                "Retry-After": {
+                  schema: { type: "integer", minimum: 1, maximum: 300 },
+                  description:
+                    "Seconds before a new attempt; the failed run/key is never silently redispatched",
+                },
+              },
               content: problem,
             },
           },

@@ -70,5 +70,5 @@ run_gate() {
 
 run_gate 'Migrations, schema contract and tenant RLS' bash scripts/db-test.sh
 run_gate 'Same-database migration and fixture rerun' bash scripts/db-test.sh
-run_gate 'Neon SQL ownership, idempotency, concurrency and rollback' pnpm --filter @platform/api exec vitest run --config vitest.neon.config.ts
+run_gate 'Neon SQL ownership, lifecycle, retention, concurrency and rollback' pnpm --filter @platform/api exec vitest run --config vitest.neon.config.ts
 printf 'Neon testing checks completed. Synthetic fixtures remain on the testing database.\n'

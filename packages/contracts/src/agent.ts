@@ -123,7 +123,11 @@ export const AgentStreamEventSchema = z.discriminatedUnion("event", [
   z.object({ event: z.literal("done"), data: AgentAnswerSchema }),
   z.object({
     event: z.literal("error"),
-    data: z.object({ code: z.string(), requestId: z.string() }),
+    data: z.object({
+      code: z.string(),
+      requestId: z.string(),
+      retryAfterSeconds: z.number().int().min(1).max(300).optional(),
+    }),
   }),
 ]);
 export type AgentStreamEvent = z.infer<typeof AgentStreamEventSchema>;

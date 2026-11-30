@@ -4,6 +4,7 @@ import {
   AgentAnswerSchema,
   AgentToolEventSchema,
   AGENT_RUN_STATUSES,
+  DEGRADED_STEPS,
   RETRIEVAL_ROUTES,
 } from "@platform/contracts";
 import { agentStepKind } from "@platform/core";
@@ -115,6 +116,7 @@ class NeonConversationStore implements ConversationStore {
       conversationId: String(row.conversation_id),
       requestSha256: String(row.request_sha256 ?? ""),
       status: z.enum(AGENT_RUN_STATUSES).parse(row.status),
+      degraded: z.array(z.enum(DEGRADED_STEPS)).parse(row.degraded ?? []),
       route: z.enum(RETRIEVAL_ROUTES).nullable().parse(row.route),
       createdAt: iso(row.created_at),
       leaseExpiresAt: row.lease_expires_at ? iso(row.lease_expires_at) : null,
@@ -353,6 +355,7 @@ class NeonConversationStore implements ConversationStore {
       if (!owner) return;
       await sql`update agent_runs r set status = 'failed', error_code = ${code}, lease_expires_at = null,
         usage_estimated = ${accounting?.usage.usageEstimated ?? true},
+        degraded = coalesce(${accounting?.degraded ?? null}::text[], r.degraded),
         llm_calls = coalesce(${accounting?.usage.llmCalls ?? null}::int, r.llm_calls),
         tokens_in = coalesce(${accounting?.usage.tokensIn ?? null}::int, r.tokens_in),
         tokens_out = coalesce(${accounting?.usage.tokensOut ?? null}::int, r.tokens_out),
