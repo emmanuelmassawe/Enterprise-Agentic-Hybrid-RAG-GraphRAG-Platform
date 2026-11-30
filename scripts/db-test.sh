@@ -22,6 +22,15 @@ CONTAINER="${PG_TEST_CONTAINER:-platform-pg-test}"
 IMAGE="${PG_TEST_IMAGE:-pgvector/pgvector:pg17}"
 APP_PASSWORD="${APP_DB_PASSWORD:-change-me-in-ci-only}"
 REUSE="${PG_TEST_REUSE:-0}"
+# Optional loopback-only publication for the multi-session SQL integration suite.
+# Default remains private container networking; never publish to 0.0.0.0.
+PORT="${PG_TEST_PORT:-}"
+if [[ -n "$PORT" ]] && { [[ ! "$PORT" =~ ^[0-9]{4,5}$ ]] || (( 10#$PORT < 1024 || 10#$PORT > 65535 )); }; then
+  echo 'db-test: invalid loopback test port' >&2
+  exit 1
+fi
+port_args=()
+if [[ -n "$PORT" ]]; then port_args=(-p "127.0.0.1:$PORT:5432"); fi
 # The ANN corpus writes ~2000 rows; skip it on a database you do not own.
 SKIP_ANN="${DB_TEST_SKIP_ANN:-0}"
 MIGRATIONS_DIR="db/migrations"
@@ -50,7 +59,7 @@ else
   else
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
     log "starting $IMAGE as $CONTAINER"
-    docker run -d --name "$CONTAINER" \
+    docker run -d --name "$CONTAINER" "${port_args[@]}" \
       -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app \
       "$IMAGE" >/dev/null
   fi
