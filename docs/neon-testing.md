@@ -43,9 +43,11 @@ and protected GitHub Environment are essential.
 5. Read the job summary. The three reported gates are:
    - migrations, schema contract and tenant-RLS leakage checks;
    - rerun against the **same** database to check migration/fixture idempotency;
-   - six direct-Neon SQL integration tests for separate non-bypass sessions,
+   - 12 direct-Neon SQL integration tests for separate non-bypass sessions,
      concurrent same-key admission, cross-conversation concurrency limits,
-     user/tenant ownership, atomic completion/rollback and stale-lease fencing.
+     user/tenant ownership, atomic completion/rollback, stale-lease fencing,
+     bounded completed history, audited deletion, admission/delete races,
+     tenant-local retention and simultaneous bounded maintenance sweeps.
 
 The job uses a new random application-role password, masks it, and never commits
 it. The application pool connects as `app_user`, not as the owner. Owner access
@@ -84,3 +86,18 @@ A green result is evidence only for the gates actually executed on that run and
 commit. The first successful live run and its scope are recorded in
 [Phase 3 validation evidence](phase-3.md#live-neon-evidence-and-ci-follow-up); it
 does not imply that all other CI gates or Phase 3 acceptance criteria passed.
+
+
+## Credential-free lifecycle coverage on every PR
+
+The ordinary database CI job also executes the 12 SQL cases against its disposable
+PostgreSQL 17 container, as two independent non-bypass `app_user` sessions. It
+publishes port 55432 only on `127.0.0.1`. The test entry point accepts that **exact**
+fixed synthetic-credential endpoint only with `POSTGRES_TEST_CONFIRM=ISOLATED_CI_ONLY`
+and `GITHUB_ACTIONS=true`, and with no Neon confirmation. It cannot be redirected
+to an arbitrary database through that exception. This does not weaken the Neon
+runner's separate direct-TLS/confirmation checks or give PR jobs Neon secrets.
+Four no-network endpoint-guard tests execute in the normal JS suite.
+
+The latest direct-Neon lifecycle evidence, including tested commit and limits,
+is recorded in [Phase 3 lifecycle evidence](phase-3.md#lifecycle-and-retention-real-postgresql-and-neon-follow-up).

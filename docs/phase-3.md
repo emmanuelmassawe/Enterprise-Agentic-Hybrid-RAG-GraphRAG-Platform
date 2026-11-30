@@ -122,7 +122,8 @@ implemented. Phase-3 measured acceptance is NOT complete.**
   Offline tests do not establish live groundedness, ASR=0, benign FP<1%, Tier-0
   p95<10ms, Tier-1 rate<=10%, or p95 TTFT<3s. No empty-gold placeholder is scored.
 - No new live R2/Gemini/Cloudflare/Neo4j evaluation or deployment was performed.
-  The historical opt-in Neon SQL workflow passed before these follow-ups. A
+  A new direct-Neon lifecycle/retention run now passes (see the lifecycle
+  evidence below), but this is SQL/TCP validation, not deployed model acceptance. A
   protected `staging-evals` environment, synthetic corpus manifest/actual gold
   IDs, distinct staging users and reviewed baselines are still needed; setup is
   documented in `evals/staging/README.md`. Billing/console/email decisions from
@@ -343,7 +344,7 @@ security/release decisions, conservative limits and what is not claimed.
   Missing manifest/secrets/baselines cannot silently become a passing live test.
   No staging credentials/deployment were available or used in this change.
 
-Current local validation: **657 JS/TS tests**, **378 Python service tests**, and
+Current validation: **661 JS/TS tests**, **378 Python service tests**, and
 **15 offline runner-safety tests**; lint/types/build, policy/bundle/OpenAPI drift
 checks pass. The latest implementation CI evidence is recorded below; historical
 green runs are not substituted for live staging acceptance.
@@ -385,9 +386,60 @@ compatibility/latency remains unmeasured.
   adapter classification and real orchestration fallback boundary.
 
 Outstanding implementation/acceptance work remains explicit: sequential route/
-embedding dispatch, the full availability-oriented degraded ladder, new direct-
-Neon lifecycle/concurrency integration, protected staging deployment, seeded
+embedding dispatch, the full availability-oriented degraded ladder, protected
+staging deployment, seeded
 synthetic corpus and real gold IDs, reviewed baseline, live adversarial/benign
 quality and latency measurement, and non-estimated provider accounting/calibration.
 Embedding accounting currently remains estimated and will correctly fail the
 strict live evaluator. Phase 3 is **not accepted complete** by these CI runs.
+
+
+## Lifecycle and retention: real PostgreSQL and Neon follow-up
+
+PR #8 was merged before this follow-up; implementation/tests continue on the same
+working branch in [PR #9](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/pull/9).
+
+Six additional direct-connection cases extend the SQL suite from six to **12**:
+
+- bounded newest-first completed history, invalid-limit rejection, same-tenant
+  non-owner and cross-tenant history/deletion denial;
+- atomic inactive-conversation deletion with message/step cleanup, exactly one
+  success audit, repeat-delete rejection, and retained append-only usage;
+- active-lease deletion conflict without partial removal or a success audit;
+- simultaneous admission/deletion on separate connections, both dispatch orders,
+  eight iterations, accepting only the two serializable outcomes and no orphans;
+- tenant-local 30-day retention, old terminal runs/messages/steps/guards and orphan
+  messages removed, stale leases failed with estimated usage, live work/recent
+  guards/other tenants/billing/audit preserved, and idempotent second sweep;
+- two simultaneous bounded `SKIP LOCKED` maintenance batches, no double deletion,
+  exact remaining backlog and invalid cutoff/batch rejection.
+
+The ordinary CI database job now runs this same SQL suite as non-bypass
+`app_user` on two distinct PostgreSQL sessions after migrations/RLS/ANN checks.
+The disposable database is published **only to loopback**, never 0.0.0.0. The
+extra test target is a fixed synthetic-credential CI endpoint, requires explicit
+`ISOLATED_CI_ONLY` plus GitHub Actions, and rejects arbitrary hosts, ports, database
+names, options and ambiguous confirmations. Four no-network guard regressions
+cover this exception and the unchanged explicit direct-TLS Neon requirements.
+The manual Neon runner still hides all raw diagnostics and generates a fresh
+masked application-role password. No credentials were copied into source or docs.
+
+Evidence on implementation commit `5ba0be2ec430574173e1e717d2a6ac0c28292894`:
+
+- [CI 46377582012](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46377582012):
+  **all four jobs PASS**, including the 12-case multi-session lifecycle suite,
+  migration rerun/schema/RLS and unchanged filtered-ANN gates.
+- [Neon testing 46377717525](https://github.com/emmanuelmassawe/Enterprise-Agentic-Hybrid-RAG-GraphRAG-Platform/actions/runs/46377717525):
+  **PASS**: migrations/schema/RLS, same-database rerun and all 12 direct-Neon
+  lifecycle/concurrency SQL cases. Explicit testing-only dispatch through GitHub
+  Actions; ANN deliberately skipped there, still checked by ordinary CI.
+- Two preceding CI attempts caught fixture defects (two active runs in one
+  conversation, then an ambiguous UUID/text fixture parameter). Those runs failed;
+  fixtures were corrected without weakening admission rules or assertions.
+
+This closes the missing direct-Neon history/delete/retention SQL evidence, not
+HTTP/deployed-Worker transport, model quality, provider billing or latency SLOs.
+The successful fixture cleanup does not prove rotation of any previously shared
+owner credential; that remains an operator responsibility. No frequent keep-alive
+cron or paid model evaluation was introduced. Phase 3 is still **not accepted
+complete**; the implementation and staging blockers above remain.
