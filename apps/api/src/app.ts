@@ -4,6 +4,7 @@ import { TenantContextSchema, problemResponse } from "@platform/contracts";
 import type { ApiApp, ApiVariables } from "./context.js";
 import { scopeFromContext } from "./context.js";
 import type { ApiDeps } from "./deps.js";
+import { conversationsRouter, runsRouter } from "./routes/conversations.js";
 import { documentsRouter } from "./routes/documents.js";
 import { searchRouter } from "./routes/search.js";
 import { usageRouter } from "./routes/usage.js";
@@ -34,10 +35,14 @@ export function createApiApp(deps: ApiDeps): ApiApp {
     if (!requestId || !tenantId || !marker) {
       return problemResponse("forbidden", "missing gateway marker");
     }
-    const ok = await verifyGatewayMarker(deps.env.GATEWAY_SIGNING_SECRET, marker, {
-      requestId,
-      tenantId,
-    });
+    const ok = await verifyGatewayMarker(
+      deps.env.GATEWAY_SIGNING_SECRET,
+      marker,
+      {
+        requestId,
+        tenantId,
+      },
+    );
     if (!ok) return problemResponse("forbidden", "invalid gateway marker");
 
     // Validate the trusted tenant context (defense in depth, §12.1).
@@ -48,7 +53,8 @@ export function createApiApp(deps: ApiDeps): ApiApp {
       plan: req.headers.get("x-plan") ?? "free",
       requestId,
     });
-    if (!ctx.success) return problemResponse("validation_failed", "invalid tenant context");
+    if (!ctx.success)
+      return problemResponse("validation_failed", "invalid tenant context");
 
     c.set("tenantContext", ctx.data);
     await next();
@@ -61,9 +67,15 @@ export function createApiApp(deps: ApiDeps): ApiApp {
 
   app.get("/readyz", async (c) => {
     const dbOk = await deps.backend.health.ping().catch(() => false);
-    const checks = { api: "ok" as const, database: dbOk ? ("ok" as const) : ("fail" as const) };
+    const checks = {
+      api: "ok" as const,
+      database: dbOk ? ("ok" as const) : ("fail" as const),
+    };
     const ready = dbOk;
-    return c.json({ status: ready ? "ready" : "not_ready", checks }, ready ? 200 : 503);
+    return c.json(
+      { status: ready ? "ready" : "not_ready", checks },
+      ready ? 200 : 503,
+    );
   });
 
   // Best-effort warm-up (§15.4): wakes Neon and touches the tenant's hot rows.
@@ -80,9 +92,13 @@ export function createApiApp(deps: ApiDeps): ApiApp {
   });
 
   // Tenant-context echo — proves the gateway→api path end to end (§21 P0).
-  app.get("/v1/ping", (c) => c.json({ pong: true, tenant: c.get("tenantContext") }));
+  app.get("/v1/ping", (c) =>
+    c.json({ pong: true, tenant: c.get("tenantContext") }),
+  );
 
   // ── Feature routes (Phase 1) ────────────────────────────────────────────
+  app.route("/v1/conversations", conversationsRouter(deps));
+  app.route("/v1/runs", runsRouter(deps));
   app.route("/v1/documents", documentsRouter(deps));
   app.route("/v1/search", searchRouter(deps));
   app.route("/v1/usage", usageRouter(deps));

@@ -56,16 +56,28 @@ export class QuotaGovernor {
     this.maxRetries = config.maxRetries ?? 3;
     this.now = config.now ?? Date.now;
     this.random = config.random ?? Math.random;
-    this.sleep = config.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.sleep =
+      config.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.state = emptyBucket(this.now());
   }
 
   /** Reserve quota for one call without performing it. */
-  reserve(params: { tokens: number }): { ok: true } | { ok: false; reason: string; retryAfterMs: number } {
-    const result = tryConsume(this.state, this.limits, { tokens: params.tokens }, this.now());
+  reserve(params: {
+    tokens: number;
+  }): { ok: true } | { ok: false; reason: string; retryAfterMs: number } {
+    const result = tryConsume(
+      this.state,
+      this.limits,
+      { tokens: params.tokens },
+      this.now(),
+    );
     this.state = result.state;
     if (result.ok) return { ok: true };
-    return { ok: false, reason: result.reason, retryAfterMs: result.retryAfterMs };
+    return {
+      ok: false,
+      reason: result.reason,
+      retryAfterMs: result.retryAfterMs,
+    };
   }
 
   /**
@@ -75,7 +87,11 @@ export class QuotaGovernor {
    * degrade (§15.3) instead of failing the request.
    */
   async run<T>(
-    params: { tokens: number; retryAfterHeader?: (error: unknown) => string | null },
+    params: {
+      tokens: number;
+      retry?: boolean;
+      retryAfterHeader?: (error: unknown) => string | null;
+    },
     fn: () => Promise<T>,
   ): Promise<T> {
     const reserved = this.reserve({ tokens: params.tokens });
@@ -93,9 +109,14 @@ export class QuotaGovernor {
       } catch (error) {
         const e = error as RetryableError;
         const retryable = e?.retryable === true || (e?.status ?? 0) === 429;
-        if (!retryable || attempt >= this.maxRetries) throw error;
-        const header = params.retryAfterHeader ? params.retryAfterHeader(error) : null;
-        const wait = retryAfterMs(header) ?? backoffDelayMs(attempt, { random: this.random });
+        if (!retryable || params.retry === false || attempt >= this.maxRetries)
+          throw error;
+        const header = params.retryAfterHeader
+          ? params.retryAfterHeader(error)
+          : null;
+        const wait =
+          retryAfterMs(header) ??
+          backoffDelayMs(attempt, { random: this.random });
         attempt += 1;
         await this.sleep(wait);
       }

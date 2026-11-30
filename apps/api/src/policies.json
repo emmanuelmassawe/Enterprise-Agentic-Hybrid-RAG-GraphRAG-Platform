@@ -305,6 +305,20 @@
         "failOpen": false
       },
       {
+        "id": "output-exfiltration",
+        "stage": "output",
+        "tier": 0,
+        "action": "block",
+        "failOpen": false
+      },
+      {
+        "id": "output-canary-leak",
+        "stage": "output",
+        "tier": 0,
+        "action": "block",
+        "failOpen": false
+      },
+      {
         "id": "output-citation-validator",
         "stage": "output",
         "tier": 0,
@@ -335,5 +349,106 @@
     ],
     "tier1InvocationRateMax": 0.1,
     "falsePositiveRateMax": 0.01
+  },
+  "agent": {
+    "version": 1,
+    "router": {
+      "model": "gemini-3.1-flash-lite",
+      "timeoutMs": 250,
+      "uncertainRoute": "lookup",
+      "minConfidence": 0.6,
+      "heuristicShortCircuit": true,
+      "maxHeuristicChars": 80
+    },
+    "budgets": {
+      "maxSteps": 6,
+      "maxRetrievalRounds": 3,
+      "maxLlmCalls": 8,
+      "maxInputTokens": 60000,
+      "wallTimeMs": 60000,
+      "maxToolCalls": 6,
+      "maxCostMicroUsd": 25000
+    },
+    "degradedBudgets": {
+      "maxSteps": 5,
+      "maxRetrievalRounds": 1,
+      "maxLlmCalls": 4,
+      "maxInputTokens": 24000,
+      "wallTimeMs": 30000,
+      "maxToolCalls": 2,
+      "maxCostMicroUsd": 10000
+    },
+    "grade": {
+      "sufficientScore": 0.55,
+      "ambiguousBandLow": 0.35,
+      "model": "gemini-3.1-flash-lite",
+      "timeoutMs": 800,
+      "maxClaims": 12
+    },
+    "synthesize": {
+      "model": "gemini-3.8-flash",
+      "ttftTimeoutMs": 800,
+      "timeoutMs": 30000,
+      "maxOutputTokens": 1200,
+      "temperature": 0.2,
+      "citationFormat": "[doc:page]",
+      "stream": true
+    },
+    "verify": {
+      "model": "gemini-3.8-flash",
+      "timeoutMs": 1200,
+      "maxClaimsPerRun": 20,
+      "reviseOnce": true,
+      "minGroundedFraction": 1
+    },
+    "abstain": {
+      "minConfidence": 0.35,
+      "whenNoEvidence": true
+    },
+    "prompts": {
+      "boundaryTokenChars": 12,
+      "canaryTokenChars": 16,
+      "instructionsAfterData": true,
+      "maxUntrustedCharsPerChunk": 4000
+    },
+    "conversation": {
+      "maxConcurrentRuns": 1,
+      "completionGraceMs": 15000,
+      "maxTurnsBeforeSummary": 12,
+      "maxDepth": 200,
+      "summaryModel": "gemini-3.1-flash-lite"
+    },
+    "review": {
+      "confidenceThreshold": 0.45,
+      "sampleRate": 0.02,
+      "onGuardFlag": true,
+      "onNegativeFeedback": true
+    },
+    "latency": {
+      "ttftMs": 3000,
+      "inputGuardsMs": 10,
+      "routeEmbedMs": 250,
+      "retrievalMs": 150,
+      "graphMs": 400,
+      "fusionHydrateMs": 60,
+      "rerankMs": 300,
+      "finalHydrateMs": 40,
+      "llmTtftMs": 800
+    },
+    "execution": {
+      "controlOutputTokens": 512,
+      "inputOverheadTokens": 128,
+      "retrievalTimeoutMs": 5000,
+      "hydrateTimeoutMs": 1000,
+      "maxQueryChars": 1000,
+      "maxEvidenceChunks": 8,
+      "maxContextChars": 24000,
+      "maxAnswerChars": 12000
+    },
+    "safety": {
+      "model": "gemini-3.1-flash-lite",
+      "timeoutMs": 1000,
+      "maxOutputTokens": 128
+    }
   }
 }

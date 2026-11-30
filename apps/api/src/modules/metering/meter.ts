@@ -5,7 +5,11 @@ import {
   type UsageEvent,
   type UsageKind,
 } from "@platform/contracts";
-import type { EventPublisher, PriceBook, TenantScope } from "../../ports/index.js";
+import type {
+  EventPublisher,
+  PriceBook,
+  TenantScope,
+} from "../../ports/index.js";
 
 /**
  * Metering module (agent.md §14.3): every paid call produces a `usage_events`
@@ -32,6 +36,7 @@ export class RequestMeter {
   private readonly guardrails: GuardrailEvent[] = [];
   private callIndex = 0;
   private flushed = false;
+  private pendingFlush?: Promise<EventsMessage | null>;
 
   constructor(
     private readonly scope: TenantScope,
@@ -96,9 +101,15 @@ export class RequestMeter {
    * Flush as one queue message. Idempotent by construction: the message is
    * sent at most once per request and consumers upsert by `event_id`.
    */
-  async flush(params: { runId?: string; jobId?: string } = {}): Promise<EventsMessage | null> {
-    if (this.flushed || (this.usage.length === 0 && this.guardrails.length === 0)) return null;
-    this.flushed = true;
+  async flush(
+    params: { runId?: string; jobId?: string } = {},
+  ): Promise<EventsMessage | null> {
+    if (this.pendingFlush) return this.pendingFlush;
+    if (
+      this.flushed ||
+      (this.usage.length === 0 && this.guardrails.length === 0)
+    )
+      return null;
     const message: EventsMessage = {
       version: 1,
       tenantId: this.scope.tenantId,
@@ -108,7 +119,14 @@ export class RequestMeter {
       guardrailEvents: [...this.guardrails],
       producedAt: this.now().toISOString(),
     };
-    await this.publisher.publish(message);
-    return message;
+    this.pendingFlush = this.publisher.publish(message).then(() => {
+      this.flushed = true;
+      return message;
+    });
+    try {
+      return await this.pendingFlush;
+    } finally {
+      this.pendingFlush = undefined;
+    }
   }
 }

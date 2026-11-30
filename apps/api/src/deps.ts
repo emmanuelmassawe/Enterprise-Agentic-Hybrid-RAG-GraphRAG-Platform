@@ -1,4 +1,11 @@
-import type { IngestionPolicy, PlansPolicy, PricesPolicy, RetrievalPolicy } from "@platform/config";
+import type {
+  AgentPolicy,
+  GuardrailsPolicy,
+  IngestionPolicy,
+  PlansPolicy,
+  PricesPolicy,
+  RetrievalPolicy,
+} from "@platform/config";
 import type { EmbeddingTask } from "@platform/contracts";
 import { EMBEDDING_TASKS } from "@platform/contracts";
 import { createLogger, type Logger } from "@platform/observability";
@@ -46,6 +53,8 @@ import type {
  */
 
 export interface ApiPolicies {
+  agent: AgentPolicy;
+  guardrails: GuardrailsPolicy;
   retrieval: RetrievalPolicy;
   ingestion: IngestionPolicy;
   plans: PlansPolicy;
@@ -104,10 +113,20 @@ export function embeddingTask(value: string, policyKey: string): EmbeddingTask {
 
 export function loadPolicies(bundle: unknown = policies): ApiPolicies {
   const doc = bundle as Record<string, unknown>;
-  const required = ["retrieval", "ingestion", "plans", "prices"] as const;
+  const required = [
+    "retrieval",
+    "ingestion",
+    "plans",
+    "prices",
+    "agent",
+    "guardrails",
+  ] as const;
   const missing = required.filter((name) => !doc[name]);
-  if (missing.length > 0) throw new MissingConfigError(missing.map((m) => `policies.${m}`));
+  if (missing.length > 0)
+    throw new MissingConfigError(missing.map((m) => `policies.${m}`));
   return {
+    agent: doc.agent as AgentPolicy,
+    guardrails: doc.guardrails as GuardrailsPolicy,
     retrieval: doc.retrieval as RetrievalPolicy,
     // `ingestion.yaml` is bundled for the api Worker's upload caps/retry knobs;
     // the Python service reads the same file from disk (§7.2).
@@ -121,12 +140,16 @@ export interface CreateDepsOptions {
   env: ApiEnv;
   logger?: Logger;
   /** Test/dev overrides; production passes none. */
-  overrides?: Partial<Omit<ApiDeps, "env" | "logger" | "policies" | "createMeter">>;
+  overrides?: Partial<
+    Omit<ApiDeps, "env" | "logger" | "policies" | "createMeter">
+  >;
 }
 
 export function createApiDeps(options: CreateDepsOptions): ApiDeps {
   const { env } = options;
-  const logger = options.logger ?? createLogger({ service: "api", environment: env.ENVIRONMENT });
+  const logger =
+    options.logger ??
+    createLogger({ service: "api", environment: env.ENVIRONMENT });
   const loaded = loadPolicies();
   const overrides = options.overrides ?? {};
 
@@ -155,14 +178,24 @@ export function createApiDeps(options: CreateDepsOptions): ApiDeps {
       share: num(env.INTERACTIVE_SHARE, 0.6, "INTERACTIVE_SHARE"),
     });
 
-  const embedDims = num(env.EMBED_DIMS, loaded.ingestion.embedding.dims, "EMBED_DIMS");
+  const embedDims = num(
+    env.EMBED_DIMS,
+    loaded.ingestion.embedding.dims,
+    "EMBED_DIMS",
+  );
   const geminiConfig: GeminiConfig = {
     baseUrl: env.AI_GATEWAY_BASE_URL ?? "",
     apiKey: env.GEMINI_API_KEY ?? "",
     embedModel: env.EMBED_MODEL ?? "",
     embedDims,
-    taskDoc: embeddingTask(loaded.ingestion.embedding.task, "ingestion.embedding.task"),
-    taskQuery: embeddingTask(loaded.retrieval.queryEmbeddingTask, "retrieval.queryEmbeddingTask"),
+    taskDoc: embeddingTask(
+      loaded.ingestion.embedding.task,
+      "ingestion.embedding.task",
+    ),
+    taskQuery: embeddingTask(
+      loaded.retrieval.queryEmbeddingTask,
+      "retrieval.queryEmbeddingTask",
+    ),
     batchSize: loaded.ingestion.embedding.batchSize,
   };
 
@@ -175,7 +208,10 @@ export function createApiDeps(options: CreateDepsOptions): ApiDeps {
   const embeddings: EmbeddingProvider =
     overrides.embeddings ??
     new QuotaGovernedEmbeddingProvider(
-      new GuardedEmbeddingProvider(new GeminiEmbeddingProvider(geminiConfig), guardCheck),
+      new GuardedEmbeddingProvider(
+        new GeminiEmbeddingProvider(geminiConfig),
+        guardCheck,
+      ),
       quota,
     );
 
@@ -207,7 +243,10 @@ export function createApiDeps(options: CreateDepsOptions): ApiDeps {
   // which is the whole point: a breaker built per request would never open.
   const now = () => Date.now();
   const graphBreaker = new CircuitBreaker(loaded.retrieval.breakers.graph, now);
-  const rerankBreaker = new CircuitBreaker(loaded.retrieval.breakers.rerank, now);
+  const rerankBreaker = new CircuitBreaker(
+    loaded.retrieval.breakers.rerank,
+    now,
+  );
 
   const deps: ApiDeps = {
     env,
@@ -222,12 +261,16 @@ export function createApiDeps(options: CreateDepsOptions): ApiDeps {
         secretAccessKey: env.R2_SECRET_ACCESS_KEY ?? "",
         bucket: env.R2_BUCKET ?? "",
       }),
-    cache: overrides.cache ?? (env.CACHE ? new KvCacheStore(env.CACHE) : new MemoryCacheStore()),
+    cache:
+      overrides.cache ??
+      (env.CACHE ? new KvCacheStore(env.CACHE) : new MemoryCacheStore()),
     embeddings,
     llm,
-    events: overrides.events ?? new QueueEventPublisher(env.EVENTS_QUEUE as Queue),
+    events:
+      overrides.events ?? new QueueEventPublisher(env.EVENTS_QUEUE as Queue),
     workflows:
-      overrides.workflows ?? new CloudflareWorkflowStarter(env.INGESTION_WORKFLOW as Workflow),
+      overrides.workflows ??
+      new CloudflareWorkflowStarter(env.INGESTION_WORKFLOW as Workflow),
     prices: overrides.prices ?? new PolicyPriceBook(loaded.prices),
     quota,
     presignTtlSeconds: num(env.R2_PRESIGN_TTL_S, 900, "R2_PRESIGN_TTL_S"),
@@ -254,7 +297,8 @@ export function createApiDeps(options: CreateDepsOptions): ApiDeps {
  * needs (§13 rule 4: model ids are data, never code).
  */
 function aiRunFrom(ai: Ai): AiRun {
-  return (model, inputs) => ai.run(model as never, inputs as never) as Promise<unknown>;
+  return (model, inputs) =>
+    ai.run(model as never, inputs as never) as Promise<unknown>;
 }
 
 /**
@@ -272,7 +316,9 @@ function createGraphApiFromEnv(env: ApiEnv) {
   if (!baseUrl) return undefined;
   const jwtSecret = env.INTERNAL_JWT_SECRET;
   if (!jwtSecret) {
-    throw new MissingConfigError(["INTERNAL_JWT_SECRET (required with GRAPH_API_URL)"]);
+    throw new MissingConfigError([
+      "INTERNAL_JWT_SECRET (required with GRAPH_API_URL)",
+    ]);
   }
   const accessClientId = env.CF_ACCESS_CLIENT_ID;
   const accessClientSecret = env.CF_ACCESS_CLIENT_SECRET;

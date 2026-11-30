@@ -6,3 +6,4 @@ export * from "./search.js";
 export * from "./metering.js";
 export * from "./queues.js";
 export * from "./openapi.js";
+export * from "./agent.js";

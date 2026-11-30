@@ -20,12 +20,23 @@ const out = resolve(here, "../src/policies.json");
 // bundled too: the api enforces the upload cap (§4.5 A.1), the PDF magic-byte
 // rule and the workflow's bounded retry count (§7.4) — the Python service reads
 // the SAME file from disk, so there is one source of truth and no drift.
+// `agent.yaml` is bundled because the api Worker runs the agent loop (§9): the
+// budgets, router model and latency targets are enforced there, not in Python.
 // `hitl.yaml`/`email.yaml` arrive in Phase 4.
-const NAMES = ["retrieval", "ingestion", "prices", "plans", "guardrails"] as const;
+const NAMES = [
+  "retrieval",
+  "ingestion",
+  "prices",
+  "plans",
+  "guardrails",
+  "agent",
+] as const;
 
 const bundle: Record<string, unknown> = { generatedFrom: "policies/*.yaml" };
 for (const name of NAMES) {
-  bundle[name] = parseYaml(readFileSync(resolve(policiesDir, `${name}.yaml`), "utf8"));
+  bundle[name] = parseYaml(
+    readFileSync(resolve(policiesDir, `${name}.yaml`), "utf8"),
+  );
 }
 
 const text = `${JSON.stringify(bundle, null, 2)}\n`;

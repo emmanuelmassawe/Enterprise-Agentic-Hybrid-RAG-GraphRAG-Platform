@@ -41,7 +41,7 @@ import type {
   TenantScope,
   VectorIndex,
 } from "../../ports/index.js";
-import type { RequestMeter } from "../metering/meter.js";
+import type { MeteredCall, RequestMeter } from "../metering/meter.js";
 
 /**
  * Use case: hybrid retrieval (§8.1) — `/v1/search`, no LLM.
@@ -60,7 +60,9 @@ import type { RequestMeter } from "../metering/meter.js";
  * expose a document the caller lost access to.
  */
 
-export interface SearchDeps {
+export interface SearchDeps<
+  TMeter extends { record: (call: MeteredCall) => unknown } = RequestMeter,
+> {
   vector: VectorIndex;
   lexical: LexicalIndex;
   hydrator: ChunkHydrator;
@@ -68,7 +70,7 @@ export interface SearchDeps {
   embeddings: EmbeddingProvider;
   cache: CacheStore;
   policy: RetrievalPolicy;
-  meter: RequestMeter;
+  meter: TMeter;
   now?: () => number;
 
   /**
@@ -92,7 +94,12 @@ export interface SearchDeps {
 
 /** Cached retrieval result: ids + scores + channels. Never text (§4.4 rule 5). */
 interface CachedRetrieval {
-  ids: Array<{ id: string; score: number; channels: string[]; contentHash?: string }>;
+  ids: Array<{
+    id: string;
+    score: number;
+    channels: string[];
+    contentHash?: string;
+  }>;
   route: RetrievalRoute;
   corpusVersion: number;
 }
@@ -166,7 +173,8 @@ async function runGraphChannel(params: {
 
   // The route asked for a channel this deployment cannot serve. That IS a
   // degradation and must be recorded (§15.3), never hidden behind an empty list.
-  if (!linker || !graph) return { hits: [], ms: 0, degraded: true, attempted: true };
+  if (!linker || !graph)
+    return { hits: [], ms: 0, degraded: true, attempted: true };
 
   const started = now();
   const attempt = async (): Promise<ScoredId[]> => {
@@ -204,7 +212,12 @@ async function runGraphChannel(params: {
     withTimeout,
   });
   if (outcome.kind === "ok") {
-    return { hits: outcome.value, ms: outcome.ms, degraded: false, attempted: true };
+    return {
+      hits: outcome.value,
+      ms: outcome.ms,
+      degraded: false,
+      attempted: true,
+    };
   }
   // `skipped` (breaker open) and `failed` (timeout/error) both drop the channel;
   // the difference is recorded in the breaker's own counters for §15.5 dashboards.
@@ -239,7 +252,7 @@ async function rerankAndDiversify(params: {
   query: string;
   topK: number;
   policy: RetrievalPolicy;
-  meter: RequestMeter;
+  meter: { record: (call: MeteredCall) => unknown };
   requestId: string;
   now: () => number;
 }): Promise<RerankOutcome> {
@@ -248,7 +261,10 @@ async function rerankAndDiversify(params: {
   // No reranker configured (or one candidate, where no ordering exists to
   // improve): serve the fused order cut to top_k, unchanged.
   if (!reranker || asList.length <= 1) {
-    return { ranked: asList.slice(0, params.topK).map(withRrfScore), degraded: false };
+    return {
+      ranked: asList.slice(0, params.topK).map(withRrfScore),
+      degraded: false,
+    };
   }
 
   // The rerank view: section_path + the first N tokens, because cross-encoders
@@ -282,8 +298,15 @@ async function rerankAndDiversify(params: {
       })
     : await withTimeout(call(), policy.timeouts.rerankMs).then((r) =>
         r.ok
-          ? ({ kind: "ok", value: r.value, ms: Math.max(0, Math.round(now() - started)) } as const)
-          : ({ kind: "failed", ms: Math.max(0, Math.round(now() - started)) } as const),
+          ? ({
+              kind: "ok",
+              value: r.value,
+              ms: Math.max(0, Math.round(now() - started)),
+            } as const)
+          : ({
+              kind: "failed",
+              ms: Math.max(0, Math.round(now() - started)),
+            } as const),
       );
   const rerankMs = Math.max(0, Math.round(now() - started));
 
@@ -320,11 +343,19 @@ async function rerankAndDiversify(params: {
     // The noop reranker, or a model answer that could not be parsed into ranks.
     // `orderAfterRerank([])` reproduces the fused order, so this is §15.3 step 2
     // reached by configuration rather than by failure — not degraded.
-    return { ranked: asList.slice(0, params.topK).map(withRrfScore), rerankMs, degraded: false };
+    return {
+      ranked: asList.slice(0, params.topK).map(withRrfScore),
+      rerankMs,
+      degraded: false,
+    };
   }
 
   const ordered = orderAfterRerank(
-    asList.map((c) => ({ id: c.chunkId, rrfScore: c.score, contentHash: c.contentHash })),
+    asList.map((c) => ({
+      id: c.chunkId,
+      rrfScore: c.score,
+      contentHash: c.contentHash,
+    })),
     scores,
   );
 
@@ -337,7 +368,10 @@ async function rerankAndDiversify(params: {
     // Free signal: the rerank views are already in memory, whereas cosine over
     // chunk embeddings would cost another read on the hot path (§15.2).
     similarity: (a, b) =>
-      tokenOverlapSimilarity(viewById.get(a.id) ?? "", viewById.get(b.id) ?? ""),
+      tokenOverlapSimilarity(
+        viewById.get(a.id) ?? "",
+        viewById.get(b.id) ?? "",
+      ),
     lambda: policy.mmrLambda,
     k: params.topK,
   });
@@ -388,7 +422,7 @@ function withRrfScore(chunk: HydratedChunk): RankedChunk {
 }
 
 export async function search(
-  deps: SearchDeps,
+  deps: SearchDeps<{ record: (call: MeteredCall) => unknown }>,
   scope: TenantScope,
   request: SearchRequest,
 ): Promise<SearchResponse> {
@@ -423,7 +457,8 @@ export async function search(
 
   // Phase 1 routing (§8.7): the LLM classifier lands in Phase 3, so `auto`
   // resolves to `lookup` — the spec's documented default under uncertainty.
-  const route: RetrievalRoute = request.route === "auto" ? "lookup" : request.route;
+  const route: RetrievalRoute =
+    request.route === "auto" ? "lookup" : request.route;
 
   const filters = {
     principalKeys: keys,
@@ -431,7 +466,10 @@ export async function search(
     includeQuarantined: request.filters?.includeQuarantined ?? false,
   };
 
-  const aclFp = await aclFingerprint({ userId: scope.userId, roles: scope.roles });
+  const aclFp = await aclFingerprint({
+    userId: scope.userId,
+    roles: scope.roles,
+  });
   const idsKey = await retrievalIdsKey({
     tenantId: scope.tenantId,
     aclFingerprint: aclFp,
@@ -459,7 +497,11 @@ export async function search(
    * "never tried". Both are set once, from the rerank stage below.
    */
 
-  if (cached && cached.corpusVersion === corpusVersion && cached.route === route) {
+  if (
+    cached &&
+    cached.corpusVersion === corpusVersion &&
+    cached.route === route
+  ) {
     fused = cached.ids;
   } else {
     // ── 2. Query embedding (cached 24 h per §8.5) ─────────────────────────
@@ -502,7 +544,11 @@ export async function search(
           meta: { task: "RETRIEVAL_QUERY", cached: false },
         });
         if (vector) {
-          await deps.cache.putJson(embeddingKey, vector, policy.cache.queryEmbeddingTtlS);
+          await deps.cache.putJson(
+            embeddingKey,
+            vector,
+            policy.cache.queryEmbeddingTtlS,
+          );
         }
       }
     }
@@ -512,7 +558,11 @@ export async function search(
     const fuseStart = now();
     const vectorPromise = vector
       ? runChannel("vector", policy.timeouts.vectorMs, now, () =>
-          deps.vector.search({ embedding: vector as number[], k: policy.vectorK, ...filters }),
+          deps.vector.search({
+            embedding: vector as number[],
+            k: policy.vectorK,
+            ...filters,
+          }),
         )
       : Promise.resolve<ChannelOutcome>({ hits: [], ms: 0, degraded: true });
 
@@ -537,22 +587,28 @@ export async function search(
             policy,
             now,
           })
-        : Promise.resolve<GraphOutcome>({ hits: [], ms: 0, degraded: false, attempted: false });
+        : Promise.resolve<GraphOutcome>({
+            hits: [],
+            ms: 0,
+            degraded: false,
+            attempted: false,
+          });
 
     // §8.1 specifies allSettled: one channel throwing must not take the others
     // down with it. Each runner is already total, but an adapter that throws
     // synchronously would still reject, and a rejected graph leg must read as
     // "graph dropped", not as a 500.
-    const [vectorSettled, bm25Settled, graphSettled] = await Promise.allSettled([
-      vectorPromise,
-      bm25Promise,
-      graphPromise,
-    ]);
+    const [vectorSettled, bm25Settled, graphSettled] = await Promise.allSettled(
+      [vectorPromise, bm25Promise, graphPromise],
+    );
     const vectorOutcome = settled(vectorSettled, FAILED_CHANNEL);
     const bm25Outcome = settled(bm25Settled, FAILED_CHANNEL);
     // A graph leg that REJECTED was attempted, so it is reported as degraded
     // rather than silently absent.
-    const graphOutcome = settled(graphSettled, { ...FAILED_CHANNEL, attempted: true });
+    const graphOutcome = settled(graphSettled, {
+      ...FAILED_CHANNEL,
+      attempted: true,
+    });
     vectorMs = vectorOutcome.ms;
     bm25Ms = bm25Outcome.ms;
     if (graphOutcome.attempted) {
@@ -610,7 +666,11 @@ export async function search(
     : policy.cache.snippetChars;
   const hydrateStart = now();
   const hydrated = await deps.hydrator.hydrate({
-    hits: fused.map((h) => ({ id: h.id, score: h.score, channels: h.channels })),
+    hits: fused.map((h) => ({
+      id: h.id,
+      score: h.score,
+      channels: h.channels,
+    })),
     principalKeys: keys,
     includeQuarantined: filters.includeQuarantined,
     snippetChars: policy.cache.snippetChars,

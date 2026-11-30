@@ -1,0 +1,186 @@
+# Phase 3 — implementation status
+
+Status: **foundation, application orchestration, conversation/run persistence
+and buffered HTTP/SSE implemented; measured acceptance and remaining Phase-3
+features are unfinished**.
+
+## Implemented
+
+- `policies/agent.yaml`, strict JSON Schema, typed config and Worker bundle.
+  Cross-field validation rejects degraded budget expansion, inverted grade
+  bands and inverted synthesis deadlines. Control-call caps, safety classifier
+  configuration, hydration limits and conservative framing allowances are data.
+- `packages/core/src/agent.ts`: deterministic read-only reducer with explicit
+  transitions, pre-operation and nested-call resource reservations, bounded
+  rewrites/revision, wall-time checks and abstention. The normal six-step cap is
+  never silently expanded. Degraded mode permits five steps (the minimum for a
+  grounded route/retrieve/grade/synthesize/verify run), but reduces retrieval,
+  LLM, token, tool, cost and wall-time ceilings.
+- `packages/guardrails`: sequential Tier-0, selectively parallel Tier-1/2,
+  severity merging, fail-open/closed semantics, redaction composition and audit
+  callbacks. Expensive selection can use same-request Tier-0 findings. Missing
+  implementations, malformed results, incompatible spans and failed audit sinks
+  fail closed. Regex scans report codes, not matched content.
+- Contracts for conversations/messages, verified answers/citations, runs/steps
+  and the initial event subset. Conversation creation, message execution/SSE
+  and metadata-only run lookup are mounted and described in generated OpenAPI.
+- `apps/api/src/modules/agent/execute.ts`: application entry point composing the
+  runner, existing search pipeline, final hydration, real safety registry,
+  model port, price book, metering and a required trace-persistence callback.
+- `run.ts`: JSON-model routing (lookup fallback), grading, rewriting, synthesis,
+  revision and groundedness judgement, with exact chunk/document/page citation
+  checks and inline marker validation. The original sanitized question survives
+  retrieval rewrites. Drafts are never returned as verified answers.
+- `retrieval.ts`: Phase-2 vector/BM25/graph/rerank search, rehydrated final chunks,
+  and interception of every paid embedding/rerank call. Only Workers-AI calibrated
+  scores may short-circuit grading; fused RRF mass and listwise ranks cannot.
+- `safety.ts`: policy-driven input/injection/sensitive-pattern scans, citation
+  validation, output PII scan, per-run canary checking and conservative outbound
+  content rejection. The shared Python regex policy is translated explicitly for
+  JavaScript (leading `(?i)` and identity-escaped quotes). Authorized citation
+  UUIDs are masked from crude card/phone regexes without changing span offsets.
+- Tier-1/2 classifiers are built by the runner, using the same budgeted, metered,
+  no-retry model port as the other agent stages. Selection is sampled once per
+  run or triggered by guard findings. Generic safety judgement is a starting
+  implementation, not a calibrated defense or measured ASR result.
+- Provider options propagate cancellation and disable hidden retries on agent
+  calls. Gemini JSON mode and output caps are passed through the adapter.
+  Existing non-agent callers retain their previous retry behavior. Gemini
+  reported thinking-token usage is included in billed output counts, but thought
+  text is excluded from the answer. Missing provider usage metadata is explicitly
+  labelled as estimated; provider overages stop the run while preserving valid
+  actual billing counts.
+- Event publication retries no longer discard collected events after a failed
+  flush; concurrent flushes share the same in-flight publication.
+
+## Release and accounting invariants
+
+1. Tenant identity must come from verified gateway context. The application
+   caller must persist and authorize the conversation/run before invoking the
+   entry point. The routes now enforce this through the conversation service.
+2. Retrieval hydration and final reauthorization apply tenant, principal ACL,
+   active-document/chunk and quarantine filters. A cited chunk's document, page,
+   version and content hash must still match before final publication. The fake
+   hydrator now honors `textChars` just like Neon, rather than returning empty
+   text for full-evidence hydration.
+3. No provisional model tokens are emitted. The answer is buffered until judge
+   verification, output guards, reauthorization and durable metering complete.
+   Redaction at final output causes abstention, not an unsupported assertion that
+   a changed answer remains grounded. Conservative v1 blocks external URLs,
+   images and active HTML; it does not yet offer a host allow-list.
+4. Each paid attempt reserves resource upper bounds **before** dispatch. Input
+   reservations use UTF-8 bytes plus configurable framing allowance, not the
+   display-oriented chars/4 estimate. Adapters still enforce token/output caps
+   and deadlines; provider usage beyond a reservation invalidates the result.
+   Reservations are deliberately not refunded; they are not measured spend.
+5. Actual reported token usage and frozen prices go to `usage_events`. A timeout
+   or transport failure may still have been billed: these attempts are recorded
+   with conservative quantities and `usageEstimated:true, outcome:unconfirmed`,
+   never silently as zero. They must be reconciled against provider billing in
+   production, not presented as exact measured cost. Unknown price rows prevent
+   agent dispatch. Provider labels are mapped to the price-book keys.
+6. Accounting wrappers drain before the one-per-run queue flush, even when search
+   drops a slow channel. Closing the run prevents later paid dispatch. A failed
+   durable queue publication rejects the request instead of returning an
+   un-audited successful answer. Adapter cancellation cannot undo an already
+   accepted provider request; the estimated event covers that uncertainty.
+7. Trace callbacks receive counters/codes and state metadata only, never prompts,
+   evidence text or model responses. The conversation store persists them before
+   forwarding each status event.
+   State-machine steps and final release checks are distinct; the caller must
+   persist the returned **final** run status, not infer success from a preceding
+   verify-step trace (later output/ACL checks may still abstain).
+8. Migration `0004_conversation_runs.sql` adds request hashes, leases, final
+   results/evidence stamps and reserved/estimated usage. `rewrite` still maps to
+   persisted kind `grade`, and `revise` to `synthesize`; metadata records the
+   exact machine state. Existing `agent_steps.kind` remains authoritative.
+
+## Current limits / not accepted as a completed phase
+
+- Rolling summaries and ACL-aware conversational memory remain pending. Stored
+  previous turns are deliberately **not** re-fed to the model: each turn answers
+  its explicit question only. No history-list or delete/retention API ships here.
+- Durable admission prevents duplicate dispatch for a keyed running/terminal run;
+  it is not a claim of exactly-once provider billing or network delivery. Running,
+  failed and expired keys conflict; a new attempt requires a new key. There is no
+  automatic restart or resumable Last-Event-ID event log.
+- Router and query embedding currently run sequentially. Streaming/TTFT latency
+  has not been implemented or measured; do not claim the p95 TTFT SLO from these
+  buffered tests. Chitchat without evidence currently abstains conservatively.
+- No model-driven tool dispatcher or four read-only tool schemas/executors yet.
+  Search/graph are reached through the fixed retrieval pipeline. There is **no**
+  side-effect tool execution or approval path in this slice.
+- Sampled safety calls plus risk-triggered calls can exceed the <=10% Tier-1
+  target during an attack. Instrument/measure invocation rates and decide the
+  abuse/rate/concurrency policy before production; never turn off a required
+  risk check merely to make a sampling metric green.
+- No live red-team evaluation runner or adversarial PDF artifacts yet. Synthetic
+  `evals/redteam` seed cases are specifications, not measured results. The tests
+  use real orchestration/retrieval/guard logic with fake stores and fake model
+  judgements; they do not establish groundedness, tool ASR=0, false-positive
+  rates, Tier-0 p95<10ms or p95 TTFT<3s.
+- No live Neon/R2/Gemini/Cloudflare/Neo4j credentials were used. Real corpus and
+  billing/latency checks, nightly regression reports, retention and Phase-3
+  acceptance measurements remain pending. Billing/console/email decisions from
+  §22 still apply before Phase 4/production.
+
+## Persistence and HTTP behavior
+
+- `POST /v1/conversations` accepts `{title?}`; `POST
+/v1/conversations/{id}/messages` accepts `{content}` (1–1000 characters).
+  Optional `Idempotency-Key` is scoped to tenant, actor and operation. Raw keys
+  are not stored: SHA-256-derived UUIDv8 IDs identify requests; a separate
+  normalized payload hash rejects changed requests with 409.
+- Only the owning tenant user can append or inspect a run, even with an admin
+  role. Neon resolves an authenticated UUID/external subject to exactly one
+  existing tenant user; it does not auto-provision accounts. Tenant RLS and
+  explicit actor ownership checks both apply.
+- PostgreSQL transactions and a per-user advisory lock enforce admission,
+  cross-conversation concurrent-run limits and message-depth bounds. One run and
+  user message are admitted atomically. Completion atomically commits final
+  status/result/evidence/usage plus the assistant message; a stale/expired runner
+  cannot commit. Running leases expire after the wall budget plus configured
+  completion grace. Reads/admission expire abandoned runs lazily.
+- Buffered SSE emits metadata `status`, then optional `degraded`, `citations`
+  and verified `done`, or a generic `error`. It does not expose raw model tokens,
+  provider errors or SQL errors. The final answer is committed before release.
+  `X-Run-Id` enables polling; `Idempotency-Replayed` identifies terminal replay.
+  Both headers are CORS-exposed; API responses are `Cache-Control: no-store`.
+- Keyed replay rehydrates every citation and rechecks current ACL, active state,
+  quarantine, document/page, content hash and version. Revoked evidence returns
+  403 rather than cached plaintext. `GET /v1/runs/{id}` returns metadata only,
+  never historical answer/message/evidence text. Prior authorization is not an
+  enduring right to replay content after revocation.
+- Measured usage and upper-bound reservations are distinct. Failures after known
+  accounting retain the snapshot, including queue/final-write failures. Expired
+  or otherwise unaccounted failures are labelled `usageEstimated:true`; this is
+  not a claim of complete billing. Crashes, queue acknowledgement loss and
+  provider uncertainty require production reconciliation. A failure handler
+  cannot overwrite an already committed terminal success.
+
+## Offline validation (2026-11-29)
+
+Targeted tests include embedded PostgreSQL migrations (applied twice), schema
+contract, tenant RLS/ownership, atomic admission/completion/rollback, lease fencing,
+usage, HTTP idempotency/status/depth/concurrency checks, replay revocation,
+metadata-only reads, request cancellation and safe SSE failure paths. Embedded
+PostgreSQL uses PGlite with pgvector; it is not Neon transport validation or proof
+of multi-connection advisory-lock race behavior. Docker/live PostgreSQL tests in
+`scripts/db-test.sh` still need an appropriate environment.
+
+Full-repository gates pass: `pnpm lint`, `pnpm typecheck`, `pnpm build` and
+`pnpm test` (**444 tests**: API 232, core 128, guardrails 26, auth 19,
+config 15, contracts 9, gateway 9, observability 3, web 3). Policy validation,
+Worker policy-bundle drift, generated OpenAPI drift and `git diff --check` pass. No live
+Neon/R2/Gemini/Cloudflare/Neo4j evaluation was performed. Passing fake-model checks
+is not a red-team ASR report. Model selections, cost caps and review thresholds
+remain provisional policy, not measured production SLOs.
+
+## Opt-in live Neon gate
+
+The manual `.github/workflows/neon-testing.yml` workflow and protected
+`neon-testing` Environment support testing-only migrations/RLS and six SQL
+multi-connection tests. See [Neon setup and safety](neon-testing.md). The workflow
+is opt-in, uses an environment secret, and has **not been run against live Neon**
+in this session. An offline suite covers confirmation/endpoint/TLS validation and
+log redaction. A successful offline suite is not live database validation.

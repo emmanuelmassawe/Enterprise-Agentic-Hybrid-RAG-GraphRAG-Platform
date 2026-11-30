@@ -113,6 +113,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Neon runner safety (offline, no secrets)
+        run: python3 -m unittest discover -s scripts/tests -v
       - name: Cypher tenant lint (§12.3)
         run: bash scripts/cypher-tenant-lint.sh
       - name: nginx config test (§5.4)

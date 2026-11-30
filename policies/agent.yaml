@@ -1,0 +1,183 @@
+# Agent loop (agent.md §9). Every number the loop obeys lives here, not in code
+# (§17 rule 8: "No policy constants in code"). §9.2 calls these "config,
+# enforced in code" — this file is the config, `packages/core/src/agent.ts` is
+# the enforcement.
+version: 1
+
+# ---------------------------------------------------------------------------
+# Routing (§8.7). A cheap classifier picks the route IN PARALLEL with query
+# embedding; heuristics short-circuit obvious cases so the common greeting does
+# not pay for a model call.
+# ---------------------------------------------------------------------------
+router:
+  # §13.1 MODEL_ROUTER: Flash-Lite class, JSON output.
+  model: gemini-3.1-flash-lite
+  # §15.1 budgets route + embedding together at ≤ 250 ms; they run in parallel,
+  # so the router's own ceiling is the whole budget, not a slice of it.
+  timeoutMs: 250
+  # §8.7: "If the classifier is uncertain or rate-limited, default to lookup."
+  # Uncertainty and failure share one path on purpose — a rate-limited router
+  # must not become a differently-shaped decision than an unsure one.
+  uncertainRoute: lookup
+  minConfidence: 0.6
+  heuristicShortCircuit: true
+  # Only short queries are cheap enough to classify by rule; a long question can
+  # hide a relational intent that a regex would miss.
+  maxHeuristicChars: 80
+
+# ---------------------------------------------------------------------------
+# Budgets (§9.2). "On any limit: stop, return best grounded answer or abstain."
+# The loop never buys one more step to finish a thought.
+# ---------------------------------------------------------------------------
+budgets:
+  maxSteps: 6
+  maxRetrievalRounds: 3
+  maxLlmCalls: 8
+  maxInputTokens: 60000
+  wallTimeMs: 60000
+  maxToolCalls: 6
+  # §14.4 per-run cost cap. Sized from the §15.1 shape of a normal run, not from
+  # a target: router (~500 in / 50 out, flash-lite) + grade (~2k in / 100 out) +
+  # synthesize (~6k in / 1.2k out at $0.75/$3.75 per 1M) + verify (~6k in /
+  # 200 out) ≈ 20 000 micro-USD ≈ $0.02. 25 000 leaves room for one rewrite
+  # round and then stops. §22 item 13 sets the real cost SLO from Phase 3
+  # measurements; this is the ceiling that keeps a runaway loop cheap until then.
+  maxCostMicroUsd: 25000
+
+# §9.2: "Degraded mode (§15.3) lowers these." Applied as soon as ANY ladder step
+# has been taken — a run that already dropped the graph channel is a run whose
+# remaining budget should buy an answer, not more exploration.
+degradedBudgets:
+  # A grounded straight-line run needs route/retrieve/grade/synthesize/verify.
+  maxSteps: 5
+  maxRetrievalRounds: 1
+  maxLlmCalls: 4
+  maxInputTokens: 24000
+  wallTimeMs: 30000
+  maxToolCalls: 2
+  maxCostMicroUsd: 10000
+
+# ---------------------------------------------------------------------------
+# GRADE (§9.1): "cheap model (or rerank-score threshold first)". The threshold
+# comes first because it is free; the model is asked only inside the ambiguous
+# band, which is where a score cannot settle it.
+# ---------------------------------------------------------------------------
+grade:
+  sufficientScore: 0.55
+  # Below this the evidence is insufficient without asking anyone. Between this
+  # and sufficientScore the cheap model decides.
+  ambiguousBandLow: 0.35
+  model: gemini-3.1-flash-lite
+  timeoutMs: 800
+  # Sub-questions decomposed from the original per round (§9.1 REWRITE).
+  maxClaims: 12
+
+# ---------------------------------------------------------------------------
+# SYNTHESIZE (§9.1): stronger model, ONLY from provided evidence, inline
+# citations, streamed (§15.2 rule 2).
+# ---------------------------------------------------------------------------
+synthesize:
+  # §13.1 MODEL_SYNTH.
+  model: gemini-3.8-flash
+  # First token and full completion have DISTINCT deadlines. An 800 ms total
+  # timeout would kill a healthy stream after its first few tokens.
+  ttftTimeoutMs: 800
+  timeoutMs: 30000
+  maxOutputTokens: 1200
+  temperature: 0.2
+  citationFormat: "[doc:page]"
+  stream: true
+
+# ---------------------------------------------------------------------------
+# VERIFY (§9.1): citations must refer to retrieved + authorized chunks;
+# groundedness on a budget; unsupported → revise ONCE, else abstain.
+# ---------------------------------------------------------------------------
+verify:
+  # §13.1 MODEL_JUDGE.
+  model: gemini-3.8-flash
+  timeoutMs: 1200
+  # Groundedness is budgeted (§9.1) — an unbounded judge turns a 2 s answer into
+  # a 20 s one and eats the §14.4 cap.
+  maxClaimsPerRun: 20
+  reviseOnce: true
+  # Every claim must be supported. A fraction below 1.0 would mean publishing an
+  # answer with known-unsupported sentences in it.
+  minGroundedFraction: 1.0
+
+# ---------------------------------------------------------------------------
+# Abstention (§9.1 output contract, §8.4 earlyAbstainScore on the retrieval side).
+# ---------------------------------------------------------------------------
+abstain:
+  minConfidence: 0.35
+  whenNoEvidence: true
+
+# ---------------------------------------------------------------------------
+# Prompt hardening (§10.3, generation stage): random per-request boundary tokens
+# ("spotlighting"), instructions-after-data ordering, and a canary token to
+# detect prompt leakage.
+# ---------------------------------------------------------------------------
+prompts:
+  boundaryTokenChars: 12
+  canaryTokenChars: 16
+  instructionsAfterData: true
+  # Retrieved text is data, not instructions (§9.4). One chunk may not consume
+  # the whole §8.4 context budget.
+  maxUntrustedCharsPerChunk: 4000
+
+# ---------------------------------------------------------------------------
+# Conversation state (§9.6): persist messages, rolling summary for older turns,
+# no cross-conversation memory in v1.
+# ---------------------------------------------------------------------------
+conversation:
+  maxConcurrentRuns: 1
+  completionGraceMs: 15000
+  maxTurnsBeforeSummary: 12
+  # §10.5 max conversation depth.
+  maxDepth: 200
+  summaryModel: gemini-3.1-flash-lite
+
+# ---------------------------------------------------------------------------
+# Answer review queue triggers (§9.5).
+# ---------------------------------------------------------------------------
+review:
+  confidenceThreshold: 0.45
+  # A small random sample, so reviewer verdicts are not biased toward the runs
+  # the system already doubted.
+  sampleRate: 0.02
+  onGuardFlag: true
+  onNegativeFeedback: true
+
+# ---------------------------------------------------------------------------
+# Latency budget (§15.1). "Targets to measure, not guarantees" — these are the
+# thresholds instrumentation reports against (§15.5), and what the degradation
+# ladder (§15.3) consults when deciding the budget is already spent.
+# ---------------------------------------------------------------------------
+latency:
+  # §16.1 SLO: p95 time-to-first-token < 3 s.
+  ttftMs: 3000
+  inputGuardsMs: 10
+  routeEmbedMs: 250
+  retrievalMs: 150
+  graphMs: 400
+  fusionHydrateMs: 60
+  rerankMs: 300
+  finalHydrateMs: 40
+  llmTtftMs: 800
+
+# Bounded JSON control calls and hydration; conservative input reservation uses
+# UTF-8 bytes plus framing overhead, rather than the chars/4 display estimate.
+execution:
+  controlOutputTokens: 512
+  inputOverheadTokens: 128
+  retrievalTimeoutMs: 5000
+  hydrateTimeoutMs: 1000
+  maxQueryChars: 1000
+  maxEvidenceChunks: 8
+  maxContextChars: 24000
+  maxAnswerChars: 12000
+
+# Budgeted Tier-1/2 safety classifiers use the same no-retry/metered LLM port.
+safety:
+  model: gemini-3.1-flash-lite
+  timeoutMs: 1000
+  maxOutputTokens: 128

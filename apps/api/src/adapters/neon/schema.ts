@@ -201,6 +201,7 @@ export interface LlmCacheTable {
 
 // Phase 3/4 tables (typed now so the schema type is complete and drift-free).
 export interface ConversationsTable {
+  request_sha256: string | null;
   id: Generated<string>;
   tenant_id: string;
   user_id: string | null;
@@ -220,6 +221,12 @@ export interface MessagesTable {
 }
 
 export interface AgentRunsTable {
+  request_sha256: string | null;
+  lease_expires_at: Date | null;
+  result: Json | null;
+  evidence_state: Generated<Json>;
+  reserved_usage: Json | null;
+  usage_estimated: Generated<boolean>;
   id: Generated<string>;
   tenant_id: string;
   user_id: string | null;
