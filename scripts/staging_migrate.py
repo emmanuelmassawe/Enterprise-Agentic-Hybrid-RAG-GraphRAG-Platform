@@ -2,7 +2,7 @@
 """Staging migrations only. No fixtures, ANN seed, model call or test-password reset.
 
 psql gets connection fields via a minimal libpq environment, not argv. Raw SQL/
-password/driver output is discarded; only fixed gate names are printed.
+password/driver output is discarded; only reviewed validation and gate messages are printed.
 """
 import os
 from pathlib import Path
@@ -13,25 +13,75 @@ from urllib.parse import parse_qs, unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Only these reviewed messages may be printed; never stringify parser/driver errors.
+VALIDATION_ERRORS = {
+    "confirmation": "confirmation must be MIGRATE_STAGING_ONLY",
+    "host": "STAGING_NEON_HOST must be a direct Neon hostname, not a URL or pooler",
+    "database": "STAGING_NEON_DATABASE must be set without surrounding whitespace",
+    "owner_missing": "STAGING_DATABASE_OWNER_URL is missing or empty",
+    "owner_format": "STAGING_DATABASE_OWNER_URL must be a PostgreSQL URI only; no psql wrapper, quotes or whitespace",
+    "owner_credentials": "owner URI must contain an owner username and password; app_user is not allowed",
+    "owner_host": "owner URI hostname must match STAGING_NEON_HOST; verify the staging branch",
+    "owner_database": "owner URI database must match STAGING_NEON_DATABASE",
+    "owner_port": "owner URI port must be 5432 or omitted",
+    "owner_options": "owner URI query allows only sslmode and channel_binding, without empty values",
+    "owner_tls": "owner URI requires sslmode=require or verify-full, and channel_binding=require if supplied",
+    "app_password": "STAGING_APP_DB_PASSWORD must have at least 32 characters, no NUL/CR/LF, and differ from the owner password",
+}
+
+
+class ValidationFailure(ValueError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(VALIDATION_ERRORS[code])
+
+
+class GateFailure(RuntimeError):
+    """Contains only an allowlisted category, never subprocess diagnostics."""
+
+
 def connection(env, *, application=False):
     host = env.get("STAGING_NEON_HOST", "")
     if not re.fullmatch(r"ep-[a-z0-9-]+\.[a-z0-9.-]+\.neon\.tech", host) or "-pooler." in host:
-        raise ValueError("invalid target host")
-    url = urlsplit(env.get("STAGING_DATABASE_OWNER_URL", ""))
-    q = parse_qs(url.query)
-    if (url.scheme not in ("postgres", "postgresql") or url.hostname != host
-            or url.port not in (None, 5432) or not url.username or not url.password
-            or unquote(url.username) == "app_user" or url.path in ("", "/") or url.fragment
-            or unquote(url.path[1:]) != env.get("STAGING_NEON_DATABASE", "")
-            or set(q) - {"sslmode", "channel_binding"}
-            or q.get("sslmode") not in (["require"], ["verify-full"])
+        raise ValidationFailure("host")
+    database = env.get("STAGING_NEON_DATABASE", "")
+    if not database or database != database.strip():
+        raise ValidationFailure("database")
+    raw = env.get("STAGING_DATABASE_OWNER_URL", "")
+    if not raw:
+        raise ValidationFailure("owner_missing")
+    if any(c.isspace() for c in raw) or any(c in raw for c in ("'", '"', "\x00")):
+        raise ValidationFailure("owner_format")
+    try:
+        url = urlsplit(raw)
+        host_in_url = url.hostname
+        port = url.port
+    except ValueError:
+        raise ValidationFailure("owner_format") from None
+    if url.scheme not in ("postgres", "postgresql") or url.fragment:
+        raise ValidationFailure("owner_format")
+    if not url.username or not url.password or unquote(url.username) == "app_user":
+        raise ValidationFailure("owner_credentials")
+    if host_in_url != host:
+        raise ValidationFailure("owner_host")
+    if port not in (None, 5432):
+        raise ValidationFailure("owner_port")
+    if url.path in ("", "/") or unquote(url.path[1:]) != database:
+        raise ValidationFailure("owner_database")
+    try:
+        q = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        raise ValidationFailure("owner_options") from None
+    if set(q) - {"sslmode", "channel_binding"} or any("" in values for values in q.values()):
+        raise ValidationFailure("owner_options")
+    if (q.get("sslmode") not in (["require"], ["verify-full"])
             or ("channel_binding" in q and q["channel_binding"] != ["require"])):
-        raise ValueError("invalid owner connection")
+        raise ValidationFailure("owner_tls")
     password = env.get("STAGING_APP_DB_PASSWORD", "")
     if (len(password) < 32 or password == unquote(url.password)
             or any(c in password for c in ("\x00", "\r", "\n"))
             or password == "change-me-in-ci-only"):
-        raise ValueError("invalid app password")
+        raise ValidationFailure("app_password")
     return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PGHOST": host,
             "PGPORT": "5432", "PGDATABASE": unquote(url.path[1:]),
             "PGUSER": "app_user" if application else unquote(url.username),
@@ -74,26 +124,45 @@ END $$;
 
 def run_gate(label, text, env):
     # No shell, no URL/password argv, no connection service/.psqlrc/logfile env.
-    result = subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"],
-                            input=text, text=True, env=env, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, timeout=600, check=False)
+    print(f"START: {label}", flush=True)
+    try:
+        result = subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"],
+                                input=text, text=True, env=env, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=600, check=False)
+    except FileNotFoundError:
+        raise GateFailure("psql client is not installed") from None
+    except subprocess.TimeoutExpired:
+        raise GateFailure("database gate timed out; inspect the last START line") from None
     if result.returncode:
-        raise RuntimeError(label)
+        # psql: 2 = connection failure; 3 = SQL/script failure with ON_ERROR_STOP.
+        reason = {
+            2: "database connection failed; check credentials, endpoint, TLS/channel binding and network access",
+            3: "database SQL gate failed; check the last START line, role privileges and reviewed SQL",
+        }.get(result.returncode, "psql execution failed; inspect the last START line")
+        raise GateFailure(reason)
     print(f"PASS: {label}", flush=True)
 
 
 def main():
     try:
         if os.environ.get("STAGING_MIGRATION_CONFIRM") != "MIGRATE_STAGING_ONLY":
-            raise ValueError("confirmation required")
+            raise ValidationFailure("confirmation")
         owner = connection(os.environ)
         app = connection(os.environ, application=True)
+        print("PASS: staging input validation (no database changes yet)", flush=True)
+        run_gate("Owner connection (read-only SELECT 1)", "SELECT 1;", owner)
         run_gate("Existing role safety and NOLOGIN creation", PREPARE, owner)
         for file in sorted((ROOT / "db/migrations").glob("*.sql")):
             run_gate(f"Migration {file.name}", file.read_text(), owner)
         run_gate("Schema contract", (ROOT / "db/tests/schema_contract.sql").read_text(), owner)
         run_gate("Role safety and application password installation", FINALIZE, owner)
         run_gate("app_user login, NOBYPASSRLS and tenant isolation", APP_CHECK, app)
+    except ValidationFailure as error:
+        raise SystemExit("FAIL: input validation: " + VALIDATION_ERRORS[error.code]
+                         + ". No database commands were run.") from None
+    except GateFailure as error:
+        raise SystemExit("FAIL: " + str(error)
+                         + ". Raw diagnostics withheld. No fixtures seeded; earlier gates may have committed changes.") from None
     except Exception:
         raise SystemExit("FAIL: staging migration stopped; raw database diagnostics withheld. Check target, privileges and reviewed migrations. No fixtures were seeded.") from None
     print("Staging migration gates passed; schema only, no acceptance/deployment claim.")

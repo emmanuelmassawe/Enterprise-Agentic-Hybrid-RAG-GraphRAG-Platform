@@ -111,6 +111,30 @@ Workflow concurrency inazuia migration/deploy kuingiliana **ndani ya repository
 hii tu**, si SQL editor au clients wa nje. Usikimbize destructive Neon testing
 workflow dhidi ya staging hii. Owner password iliyowahi kushirikiwa bado irotatiwe.
 
+### Kutambua migration failure bila kuonyesha secrets
+
+Script sasa inachapisha fixed, reviewed diagnostics pekee (si raw parser/psql
+errors, URL, password au SQL text):
+
+- `FAIL: input validation: … No database commands were run.`: ujumbe unataja
+  setting/rule iliyokosewa, bila kuonyesha value. Kagua URI format (si `psql '…'`),
+  exact staging host/database, TLS, allowed query options na app password >=32.
+  `***` kwenye Actions inathibitisha masking, si usahihi wa secret value.
+- `PASS: staging input validation`: local config checks tu, si database proof.
+- `START: Owner connection (read-only SELECT 1)` / `PASS: …`: hutenganisha actual
+  owner connection na gate ya role creation; hatua hii haibadilishi schema.
+- `START: …` bila `PASS: …` inayolingana inaonyesha gate iliyofeli. psql exit 2
+  inaonyeshwa kama connection failure, exit 3 kama SQL/script gate failure; haya
+  ni makundi ya failure, si uthibitisho wa chanzo maalumu kama password au TLS.
+- Failure baada ya role/migration/password gates kuanza inaweza kuwa imeacha
+  changes committed. Usidai automatic rollback wala kufuta role ili kupita gate.
+
+Ukiomba msaada, share `START:`, `PASS:` na `FAIL:` lines tu. Usishare `env:` block,
+connection URLs au raw SQL diagnostics. Changes hizi hazileti runtime secrets
+kwenye artifacts na hazilegezi target/privilege/RLS checks. Ili kutumia script
+iliyorekebishwa, review/merge PR, subiri main CI, kisha **Run workflow mpya kwa
+main**; rerun ya run ya zamani hutumia code/commit ya zamani.
+
 ## E. Run Workers deploy baada ya migrations
 
 1. Hakikisha resources zote zipo na Secrets/Variables zote za B/C zimewekwa.

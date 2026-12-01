@@ -116,7 +116,9 @@ class StagingConfigSafety(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("private owner password", result.stdout + result.stderr)
         self.assertNotIn("synthetic-owner", result.stdout + result.stderr)
-        self.assertNotIn("PASS:", result.stdout)
+        self.assertIn("START: Owner connection (read-only SELECT 1)", result.stdout)
+        self.assertNotIn("START: Existing role safety", result.stdout)
+        self.assertIn("psql execution failed", result.stderr)
 
     def test_migration_requires_confirmation_before_any_psql(self):
         with patch.dict(os.environ, {**fixture(), "STAGING_MIGRATION_CONFIRM": "wrong"}, clear=True), patch.object(migrate, "run_gate") as run:
@@ -129,11 +131,75 @@ class StagingConfigSafety(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 migrate.main()
         calls = run.call_args_list
-        self.assertEqual(calls[0].args[1], migrate.PREPARE)
+        self.assertEqual(calls[0].args[1], "SELECT 1;")
+        self.assertEqual(calls[1].args[1], migrate.PREPARE)
         self.assertEqual(calls[-2].args[1], migrate.FINALIZE)
         self.assertEqual(calls[-1].args[1], migrate.APP_CHECK)
         self.assertEqual(calls[-1].args[2]["PGUSER"], "app_user")
         self.assertFalse(any("seed_two_tenants" in c.args[1] for c in calls))
+
+    def test_validation_diagnostics_are_actionable_and_never_echo_inputs(self):
+        env = fixture()
+        owner = env["STAGING_DATABASE_OWNER_URL"]
+        cases = [
+            ("STAGING_DATABASE_OWNER_URL", "", "owner_missing"),
+            ("STAGING_DATABASE_OWNER_URL", "psql '" + owner + "'", "owner_format"),
+            ("STAGING_DATABASE_OWNER_URL", owner + "\n", "owner_format"),
+            ("STAGING_DATABASE_OWNER_URL", owner.replace("ep-staging.", "ep-other."), "owner_host"),
+            ("STAGING_DATABASE_OWNER_URL", owner.replace("/neondb?", "/other?"), "owner_database"),
+            ("STAGING_DATABASE_OWNER_URL", owner.replace("neondb_owner", "app_user"), "owner_credentials"),
+            ("STAGING_DATABASE_OWNER_URL", owner.replace("/neondb?", ":nonsense/neondb?"), "owner_format"),
+            ("STAGING_DATABASE_OWNER_URL", owner.replace("/neondb?", ":1234/neondb?"), "owner_port"),
+            ("STAGING_DATABASE_OWNER_URL", owner.replace("require", "disable"), "owner_tls"),
+            ("STAGING_DATABASE_OWNER_URL", owner + "&options=private-value", "owner_options"),
+            ("STAGING_DATABASE_OWNER_URL", owner + "&channel_binding=", "owner_options"),
+            ("STAGING_DATABASE_OWNER_URL", owner + "&sslmode=require", "owner_tls"),
+            ("STAGING_APP_DB_PASSWORD", "private-short-password", "app_password"),
+            ("STAGING_APP_DB_PASSWORD", "synthetic-owner", "app_password"),
+            ("STAGING_NEON_HOST", "https://ep-staging.us-east-2.aws.neon.tech", "host"),
+            ("STAGING_NEON_DATABASE", "", "database"),
+        ]
+        for key, value, code in cases:
+            with self.subTest(code=code, key=key), patch.dict(os.environ, {**env, key: value}, clear=True), patch.object(migrate, "run_gate") as run:
+                with self.assertRaises(SystemExit) as error:
+                    migrate.main()
+                run.assert_not_called()
+                message = str(error.exception)
+                self.assertIn(migrate.VALIDATION_ERRORS[code], message)
+                self.assertIn("No database commands were run", message)
+                for secret in (owner, "synthetic-owner", "private-short-password", "private-value", env["STAGING_APP_DB_PASSWORD"]):
+                    self.assertNotIn(secret, message)
+
+    def test_gate_diagnostics_use_only_fixed_psql_exit_categories(self):
+        for code, expected in [(1, "psql execution failed"), (2, "database connection failed"), (3, "database SQL gate failed")]:
+            with self.subTest(code=code), patch.object(migrate.subprocess, "run", return_value=subprocess.CompletedProcess([], code, stderr="private-password")):
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(migrate.GateFailure) as error:
+                    migrate.run_gate("synthetic", "SELECT 1;", {})
+                self.assertIn(expected, str(error.exception))
+                self.assertNotIn("private-password", str(error.exception))
+
+    def test_missing_client_timeout_and_unexpected_errors_do_not_leak(self):
+        for failure, expected in [
+            (FileNotFoundError("private-data"), "psql client is not installed"),
+            (subprocess.TimeoutExpired(["private-command"], 600, stderr="private-data"), "database gate timed out"),
+            (RuntimeError("private-data"), "raw database diagnostics withheld"),
+        ]:
+            with self.subTest(expected=expected), patch.dict(os.environ, fixture(), clear=True), patch.object(migrate.subprocess, "run", side_effect=failure):
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as error:
+                    migrate.main()
+                self.assertIn(expected, str(error.exception))
+                self.assertNotIn("private-data", str(error.exception))
+                self.assertNotIn("private-command", str(error.exception))
+
+    def test_later_gate_failure_stops_before_password_and_login(self):
+        def check(label, text, env):
+            if text == migrate.PREPARE:
+                raise migrate.GateFailure("database SQL gate failed")
+        with patch.dict(os.environ, fixture(), clear=True), patch.object(migrate, "run_gate", side_effect=check) as run:
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as error:
+                migrate.main()
+        self.assertEqual(len(run.call_args_list), 2)
+        self.assertIn("earlier gates may have committed changes", str(error.exception))
 
     def test_deploy_secrets_are_version_bound_private_and_removed(self):
         seen = []
