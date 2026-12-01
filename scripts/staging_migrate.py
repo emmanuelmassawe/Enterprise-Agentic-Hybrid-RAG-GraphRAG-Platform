@@ -110,6 +110,13 @@ DO $$ BEGIN
   THEN RAISE EXCEPTION 'application_role_not_safe'; END IF;
 END $$;
 """
+# The contract requires rolcanlogin=true. Install password/login and validate
+# the complete contract in ONE owner transaction. NOLOGIN remains externally
+# visible until COMMIT; an ON_ERROR_STOP failure closes psql and rolls back both.
+# Migrations above are separate committed gates and are not rolled back here.
+SCHEMA_CONTRACT = (ROOT / "db/tests/schema_contract.sql").read_text()
+FINALIZE_TRANSACTION = "BEGIN;\n" + FINALIZE + SCHEMA_CONTRACT + "\nCOMMIT;\n"
+
 APP_CHECK = """
 DO $$ BEGIN
   IF current_user <> 'app_user' OR EXISTS (
@@ -154,8 +161,8 @@ def main():
         run_gate("Existing role safety and NOLOGIN creation", PREPARE, owner)
         for file in sorted((ROOT / "db/migrations").glob("*.sql")):
             run_gate(f"Migration {file.name}", file.read_text(), owner)
-        run_gate("Schema contract", (ROOT / "db/tests/schema_contract.sql").read_text(), owner)
-        run_gate("Role safety and application password installation", FINALIZE, owner)
+        run_gate("Role safety, application password and schema contract (atomic transaction)",
+                 FINALIZE_TRANSACTION, owner)
         run_gate("app_user login, NOBYPASSRLS and tenant isolation", APP_CHECK, app)
     except ValidationFailure as error:
         raise SystemExit("FAIL: input validation: " + VALIDATION_ERRORS[error.code]

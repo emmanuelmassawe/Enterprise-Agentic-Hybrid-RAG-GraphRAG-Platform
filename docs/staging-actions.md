@@ -90,8 +90,12 @@ hazitoshi kubypass Cloudflare account plan/permissions.
      membership au public table/schema/database ownership inayoweza kupita RLS;
    - ikiwa haipo, `app_user` inaundwa **NOLOGIN bila password** kabla ya baseline;
      hivyo baseline haitawahi kuweka CI placeholder login password;
-   - migrations zote za repo + schema contract zinapita; **hakuna fixtures**;
-   - role safety inakaguliwa tena; password yako inawekwa kutoka Secret, login inawezeshwa;
+   - migrations zote za repo zinapita; **hakuna fixtures**;
+   - ndani ya **transaction moja**, role safety inakaguliwa tena, password yako
+     inawekwa kutoka Secret, login inawezeshwa na full schema contract inapita;
+     contract inahitaji LOGIN, kwa hiyo haiendeshwi tena kabla ya password setup;
+   - transaction inacommit tu ikiwa contract yote imepita; failure inarollback
+     password/login changes, bila kubadilisha masharti ya contract au RLS;
    - connection mpya ya `app_user` inajaribiwa kwa password hiyo: non-bypass login
      na fail-closed tenant visibility.
 6. Neon Connect → branch `staging` → role `app_user` → pooling OFF. Hifadhi connection
@@ -104,12 +108,26 @@ Haifanyi auto-demote role yenye BYPASSRLS: role hatari ikipatikana, workflow
 itasimama **kabla ya migrations** ili operator aikague badala ya kuficha tatizo.
 
 Migrations si transaction moja ya files zote: failure inaweza kuacha baadhi ya
-schema changes zikiwa committed, au role mpya ikiwa NOLOGIN. Password installation
-ikifaulu lakini login check ikafeli, usidai rollback; kagua host/role/credentials.
+schema changes zikiwa committed, au role mpya ikiwa NOLOGIN. Finalization transaction
+ikifeli, password/login changes ndani yake zinarollback (kwa role iliyopo, hali ya
+awali inabaki). Hii hairudishi nyuma migrations zilizocommit kabla yake. Transaction
+ikicommit lakini actual app login check ikafeli, password/login changes zinabaki;
+usidai rollback, kagua host/role/credentials.
 Files zilizopo zimeandikwa kwa idempotent rerun, lakini review error kabla ya rerun.
 Workflow concurrency inazuia migration/deploy kuingiliana **ndani ya repository
 hii tu**, si SQL editor au clients wa nje. Usikimbize destructive Neon testing
 workflow dhidi ya staging hii. Owner password iliyowahi kushirikiwa bado irotatiwe.
+
+### Ikiwa run ya zamani ilisimama kwenye `START: Schema contract`
+
+Wrapper ya awali ilikuwa na order bug: role mpya ilikuwa NOLOGIN, lakini schema
+contract inahitaji `rolcanlogin=true`, kabla wrapper haijafikia password/login
+installation. Hii imereproduciwa kwa embedded PostgreSQL na migrations zote.
+Usibadilishe secrets, ku-enable LOGIN kwa mkono, kufuta role, au kuzima contract.
+Baada ya fix merge na green main CI, anza **Run workflow mpya kwenye main**;
+migrations zitarudiwa kwa idempotent SQL, kisha atomic finalization gate mpya.
+Hili halihakikishi kuwa hakuna schema drift nyingine; full contract bado lazima
+ipite na actual app login/RLS bado hukaguliwa baada ya COMMIT.
 
 ### Kutambua migration failure bila kuonyesha secrets
 
