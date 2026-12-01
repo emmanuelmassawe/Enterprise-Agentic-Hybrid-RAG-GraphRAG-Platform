@@ -45,3 +45,6 @@ evals/reports/
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+# Rendered deployment config (source templates remain tracked)
+apps/*/wrangler.staging.generated.json

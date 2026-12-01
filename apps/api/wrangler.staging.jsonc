@@ -1,0 +1,75 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "platform-api-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "triggers": {
+    "crons": ["23 2 * * *"]
+  },
+  "limits": {
+    "cpu_ms": 30000,
+    "subrequests": 50
+  },
+  "vars": {
+    "ENVIRONMENT": "staging",
+    "LLM_TIER": "free",
+    "R2_BUCKET": "platform-docs-staging",
+    "R2_PRESIGN_TTL_S": "900",
+    "EMBED_MODEL": "gemini-embedding-001",
+    "EMBED_DIMS": "768",
+    "LEXICAL_ADAPTER": "tsvector",
+    "RERANKER_ADAPTER": "noop",
+    "RERANK_MODEL": "@cf/baai/bge-reranker-base"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "CACHE",
+      "id": "REPLACE_AT_RENDER"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "EVENTS_QUEUE",
+        "queue": "events"
+      },
+      {
+        "binding": "WEBHOOKS_QUEUE",
+        "queue": "webhooks"
+      },
+      {
+        "binding": "INGEST_JOBS_QUEUE",
+        "queue": "ingest-jobs"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "events",
+        "max_batch_size": 100,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "retry_delay": 60
+      },
+      {
+        "queue": "webhooks",
+        "max_batch_size": 50,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "retry_delay": 60
+      }
+    ]
+  },
+  "ai": {
+    "binding": "AI"
+  },
+  "workflows": [
+    {
+      "binding": "INGESTION_WORKFLOW",
+      "name": "platform-ingestion-staging",
+      "class_name": "IngestionWorkflow"
+    }
+  ]
+}

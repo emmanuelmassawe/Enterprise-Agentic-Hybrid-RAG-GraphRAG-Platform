@@ -31,6 +31,22 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test
+      - name: Staging Worker bundles (synthetic config, no credentials or deployment)
+        env:
+          WRANGLER_SEND_METRICS: "false"
+          WRANGLER_WRITE_LOGS: "false"
+        run: |
+          python3 - <<'PYTHON'
+          import json, sys
+          sys.path.insert(0, 'scripts/tests')
+          from test_staging import fixture
+          import staging_config
+          for name, config in staging_config.render(fixture()).items():
+              path = staging_config.ROOT / f'apps/{name}/wrangler.staging.generated.json'
+              path.write_text(json.dumps(config))
+          PYTHON
+          pnpm --filter @platform/api exec wrangler deploy --config wrangler.staging.generated.json --dry-run --outdir /tmp/staging-api-dry
+          pnpm --filter @platform/gateway exec wrangler deploy --config wrangler.staging.generated.json --dry-run --outdir /tmp/staging-gateway-dry
       - name: Policy validation (policies/*.yaml vs schemas)
         run: pnpm --filter @platform/config run policy:check
       - name: OpenAPI drift check

@@ -1,0 +1,169 @@
+# Staging migrations na Workers deploy kupitia GitHub Actions
+
+Mwendelezo wa `docs/cloudflare-staging.md`. Hizi ni workflows mpya; hazifanyi kazi
+kwenye Run workflow hadi changes zikaguliwe na ziwe kwenye default branch `main`.
+Hakuna database migration au live deployment iliyofanywa kwa kuongeza files hizi.
+
+## A. Ulichokwisha andaa
+
+- Cloudflare KV `platform-cache-staging` na `platform-flags-staging`;
+- private R2 bucket `platform-docs-staging`, bucket-scoped S3 credentials;
+- queues `events`, `webhooks`, `ingest-jobs` (staging-only katika account hii);
+- AI Gateway `platform-staging`;
+- Neon branch `staging`, database-owner connection, **si destructive test branch**;
+- Clerk test application na users wawili.
+
+Account ID na KV IDs si passwords. Unaweza kuzitaja, lakini hauhitaji: weka katika
+GitHub **Environment variables** hapa chini. Usitume API keys, connection URLs,
+passwords, user JWTs, signing secret au tokens kwenye chat/PR.
+
+## B. `staging-evals`: Variables (non-secret)
+
+GitHub repo → Settings → Environments → `staging-evals`. Weka required reviewers,
+zuia self-review na restrict deployment branches kwa `main` ikiwa plan inaruhusu.
+Workflows zinakagua `main` na successful **push CI ya commit hiyo hiyo** pia; hii
+si mbadala wa Environment protection au review ya code inayopokea secrets.
+
+| Variable | Thamani |
+| --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` | Account ID halisi, herufi/namba 32 za hex |
+| `STAGING_CACHE_KV_ID` | ID ya `platform-cache-staging` |
+| `STAGING_FLAGS_KV_ID` | ID ya `platform-flags-staging` (tofauti na cache) |
+| `STAGING_NEON_HOST` | Direct hostname ya branch `staging`: `ep-….neon.tech`, bila scheme/path/password, si `-pooler` |
+| `STAGING_NEON_DATABASE` | Jina halisi la database kwenye branch hiyo, mfano `neondb` ikiwa ndilo ulilochagua |
+| `AI_GATEWAY_BASE_URL` | `https://gateway.ai.cloudflare.com/v1/ACCOUNT_ID/platform-staging` |
+| `STAGING_LLM_TIER` | `free` au `paid`, ikilingana na Gemini project; synthetic data tu |
+| `CLERK_ISSUER` | Issuer halisi ya Clerk dev application, mfano `https://YOUR-INSTANCE.clerk.accounts.dev` |
+| `CLERK_JWKS_URL` | Issuer host hiyo hiyo + `/.well-known/jwks.json` |
+| `CORS_ALLOWED_ORIGINS` | Optional, origin halisi ya frontend ya HTTPS; acha empty kwa server/Actions clients, si `*` |
+| `MAINTENANCE_TENANT_IDS` | Optional UUIDs za staging tenants, comma-separated; daily cleanup haitafanya kazi ikiwa haijawekwa |
+
+Renderer inafail ikiwa values zinakosekana/ni placeholders. Inatoa config zenye
+non-secret values pekee; hai-copy environment yote. Host/database allowlist ni
+uthibitisho wako wa target, si uwezo wa code kutambua branch name ya Neon. Linganisha
+Neon **Connect → branch staging** kabla ya kuzi-save.
+
+### Clerk gateway vars zinazohitajika
+
+Ni **`CLERK_ISSUER` na `CLERK_JWKS_URL`**, pamoja na `ENVIRONMENT=staging` ambayo
+config inaweka yenyewe. Verifier ya sasa haihitaji `CLERK_SECRET_KEY` wala
+`CLERK_PUBLISHABLE_KEY` kwenye gateway. Public frontend ya login ikiongezwa
+itahitaji public publishable key yake; hiyo si sehemu ya verifier hii.
+
+JWTs lazima ziwe na `sub`, server-controlled `tenant_id` yenye **Neon tenant UUID**,
+na role sahihi. Clerk `org_…` ID si PostgreSQL UUID. Neon user rows lazima ziwepo
+zikiwa na `external_user_id` ya Clerk user. Usibadili gateway kuwa `dev` wala
+kuamini tenant/role kutoka request headers/body ili kupita provisioning hii.
+
+## C. Environment Secrets
+
+| Secret | Target/kazi |
+| --- | --- |
+| `STAGING_DATABASE_OWNER_URL` | Ipo tayari; migration job tu, direct TLS connection ya owner role (mfano `neondb_owner`), si `app_user` |
+| `STAGING_APP_DB_PASSWORD` | **Mpya kabla ya migrations**: password random yenye angalau characters 32, tofauti na owner password; password manager inaweza kutengeneza characters za URL-safe |
+| `STAGING_DATABASE_URL` | Baada ya migrations, direct TLS connection ya `app_user` yenye password hiyo hiyo; deploy job/runtime tu |
+| `CLOUDFLARE_API_TOKEN` | Account-restricted deploy token; si Global API Key, si R2 S3 secret |
+| `GATEWAY_SIGNING_SECRET` | Random high-entropy angalau characters 32; thamani moja huwekwa kwenye Workers wote wawili |
+| `R2_ACCESS_KEY_ID` | S3 access key ya bucket ya staging |
+| `R2_SECRET_ACCESS_KEY` | S3 secret ya bucket ya staging |
+| `GEMINI_API_KEY` | Synthetic testing Gemini project key |
+
+Ikiwa S3 secrets uliweka kwa majina mengine, copy/rename kwenye majina **hayo hayo**
+(hakuna kutuma values hapa). `R2_ACCOUNT_ID` inawekwa kama runtime var kutoka
+`CLOUDFLARE_ACCOUNT_ID`, kwa sababu bucket na Workers ziko account hii hii.
+
+Deploy token ihusishwe na account hii pekee na ruhusa za Workers Scripts, KV
+namespace bindings, Queues, Workflows, Workers AI na rate-limit bindings kulingana
+na Cloudflare token permission catalog ya account. Haina haja ya Zone/DNS kwa
+workers.dev. Token yenye permissions chache itafail closed; **usiibadilishe kuwa
+Global API Key**. Kagua/ongeza permission maalumu inayokosekana. Resource IDs pekee
+hazitoshi kubypass Cloudflare account plan/permissions.
+
+## D. Run migration workflow kwanza
+
+1. Review/merge changes, subiri **main CI** iwe green kwa commit mpya.
+2. Hakikisha Variables za Neon na Secrets za owner/password zimewekwa.
+3. Actions → **Staging schema migrations (manual)** → Run workflow → branch `main`.
+4. Confirmation: **`MIGRATE_STAGING_ONLY`**. Approve environment deployment.
+5. Soma gate outcomes (hakuna raw driver/SQL/password logs):
+   - role iliyopo lazima isiwe na superuser/BYPASSRLS/CREATEDB/CREATEROLE/replication,
+     membership au public table/schema/database ownership inayoweza kupita RLS;
+   - ikiwa haipo, `app_user` inaundwa **NOLOGIN bila password** kabla ya baseline;
+     hivyo baseline haitawahi kuweka CI placeholder login password;
+   - migrations zote za repo + schema contract zinapita; **hakuna fixtures**;
+   - role safety inakaguliwa tena; password yako inawekwa kutoka Secret, login inawezeshwa;
+   - connection mpya ya `app_user` inajaribiwa kwa password hiyo: non-bypass login
+     na fail-closed tenant visibility.
+6. Neon Connect → branch `staging` → role `app_user` → pooling OFF. Hifadhi connection
+   URL yenye TLS kama Secret **`STAGING_DATABASE_URL`**. Password iwe ile ya
+   `STAGING_APP_DB_PASSWORD`; usibonyeze password reset bila kusawazisha secrets.
+   Ikiwa unatengeneza URI mwenyewe, percent-encode username/password kwa usahihi.
+
+Hii haitatumia `scripts/neon-test.sh` au kubadilisha password kwa random ya CI.
+Haifanyi auto-demote role yenye BYPASSRLS: role hatari ikipatikana, workflow
+itasimama **kabla ya migrations** ili operator aikague badala ya kuficha tatizo.
+
+Migrations si transaction moja ya files zote: failure inaweza kuacha baadhi ya
+schema changes zikiwa committed, au role mpya ikiwa NOLOGIN. Password installation
+ikifaulu lakini login check ikafeli, usidai rollback; kagua host/role/credentials.
+Files zilizopo zimeandikwa kwa idempotent rerun, lakini review error kabla ya rerun.
+Workflow concurrency inazuia migration/deploy kuingiliana **ndani ya repository
+hii tu**, si SQL editor au clients wa nje. Usikimbize destructive Neon testing
+workflow dhidi ya staging hii. Owner password iliyowahi kushirikiwa bado irotatiwe.
+
+## E. Run Workers deploy baada ya migrations
+
+1. Hakikisha resources zote zipo na Secrets/Variables zote za B/C zimewekwa.
+2. Actions → **Deploy Workers staging (manual)** → `main`.
+3. Confirmation: **`DEPLOY_SYNTHETIC_STAGING`**. Approve environment deployment.
+4. Workflow:
+   - inahitaji successful main push CI ya commit hiyo hiyo;
+   - offline safety/policy/bundle checks + workspace build;
+   - renders configs kutoka `apps/*/wrangler.staging.jsonc`;
+   - inajaribu actual `app_user` login/RLS/privilege gate **kabla ya Cloudflare mutation**;
+   - dry-runs bundles zote mbili;
+   - deploys `platform-api-staging` private kwanza, halafu public `platform-gateway-staging`;
+   - inatumia pinned Wrangler **4.169.1** `deploy --secrets-file` ili secrets ziende
+     pamoja na Worker version, si public unconfigured stub;
+   - JSON secret files zina permissions 0600 katika private temp directory na
+     zinafutwa; raw Wrangler logs hazichapishwi wala kuhifadhiwa kama artifacts.
+
+Staging configs ni **separate configs**, si named environment. Commands zinatumia
+`--config wrangler.staging.generated.json`, **si `--env staging`**. Generated files
+zimegitignored; base configs hazisomi GitHub vars zenyewe.
+
+API ina `workers_dev=false`, `preview_urls=false`, `routes=[]`. Gateway pekee ni
+public, service binding yake `API` inaelekea `platform-api-staging`. Preview URLs
+zimezimwa kwa wote. Gateway rate limiter ni binding halisi `RATE_LIMITER`, namespace
+`1002`; base dev namespace ni `1001`. Queues bado ni `events`/`webhooks` ili consumer
+handler itambue majina; usizi-rename bila code/test update.
+
+Workers limits kwenye staging ni CPU 30000ms na subrequests 50: hakikisha account
+plan inaziruhusu. Hizi si spend cap za provider. Usilete real tenant data kwenye
+Gemini free tier; dashboard privacy/logging na billing controls bado ni jukumu la
+operator. API Gateway authentication mode ikiwa inahitaji credential ya ziada
+ambayo adapter haijawekwa kupeleka, deploy pekee haitathibitisha model calls.
+
+Hakuna auto-rollback: API ikideploy na gateway ikafeli, partial deployment inaweza
+kubaki. Rotation ya app password/signing secret inaweza kukatisha requests kati
+ya hatua; hii si zero-downtime rollout. Review statuses, rekebisha config na rerun
+kwa utaratibu. Workflows hizi haziendeshi paid model eval wala ku-deploy Python.
+
+## F. Verify baada ya deploy
+
+URL inayotarajiwa ikiwa subdomain yako bado ni `emmanuellelo.workers.dev`:
+
+`https://platform-gateway-staging.emmanuellelo.workers.dev`
+
+- `/healthz` → gateway health tu.
+- `/readyz` ya gateway kwa sasa ina `api: skipped`: si Neon readiness proof.
+- Bila JWT, conversation API irudishe 401.
+- JWT ya staging → `/v1/ping` ithibitishe gateway→private API; `/v1/warmup` body iwe
+  `warmed: true` (200 yenye `false` si success ya DB).
+- User/tenant mapping → create conversation, kisha synthetic message, usage/audit
+  zimepersist. Hii inaweza kuwa na gharama za provider.
+- Thibitisha API haina workers.dev/custom/preview public access kwenye dashboard.
+
+Python ingestion host, synthetic corpus/gold IDs, embedding accounting calibration,
+reviewed baselines na live evals bado zinahitajika kwa Phase-3 acceptance. Usiwashe
+`PHASE3_EVALS_ENABLED` kwa sababu deploy command imerudisha success tu.

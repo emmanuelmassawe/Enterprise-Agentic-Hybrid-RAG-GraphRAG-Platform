@@ -4,6 +4,11 @@ Mwongozo huu ni wa mazingira ya majaribio pekee, bila production/custom domain.
 Haujasemi kwamba deployment imefanyika. Anza na GitHub Actions, si kuendesha
 secrets au database tests kwenye kompyuta yako.
 
+**Manual workflows na staging configs sasa zimeongezwa:** fuata
+[`docs/staging-actions.md`](staging-actions.md) kwa Variables/Secrets halisi,
+migration ya NOLOGIN/NOBYPASSRLS na deploy order. Sehemu za resource setup hapa
+zinabaki muhimu; usitumie base dev configs kama staging profile.
+
 ## 1. Kuelewa kinachodeployiwa
 
 Repo ina Workers wawili, si website moja:
@@ -39,9 +44,11 @@ ya domain ambayo bado utahitaji kuandaa ikiwa utafuata topology hiyo.
 | `infra/oracle/README.md` | Host ya Python/Neo4j, Tunnel/nginx |
 | `evals/staging/README.md` | Acceptance setup baada ya app kufanya kazi |
 
-**Hakuna `wrangler.toml`; repo inatumia `wrangler.jsonc`. Usitengeneze TOML nyingine
-inayopingana. Hakuna workflow ya app deployment kwenye `.github/workflows/` kwa
-sasa**: zilizopo ni CI, Neon tests, nightly evals na Phase-3 staging evals.
+**Hakuna `wrangler.toml`; repo inatumia `wrangler.jsonc`.** Staging templates ni
+`apps/api/wrangler.staging.jsonc` na `apps/gateway/wrangler.staging.jsonc`.
+Workflows mpya ni `.github/workflows/staging-migrations.yml` na
+`.github/workflows/staging-deploy.yml`. Fuata [Actions runbook](staging-actions.md)
+kuzitumia baada ya merge/main CI na protected Environment configuration.
 Eval workflow HAIDEPLOY app.
 
 ## 3. Cloudflare: andaa resources za staging
@@ -153,45 +160,27 @@ hazihitaji Clerk secret key kwa verifier iliyopo; user JWT ni secret tofauti.
 GitHub Environment secrets HAZIJIWEKI zenyewe kwenye Worker: deploy job lazima
 izipakie kwenye **Worker Secrets**, bila kuzichapisha kwenye logs/artifacts.
 
-## 7. Marekebisho ya repo yanayohitajika KABLA ya Deploy
+## 7. Staging configs na deploy workflow
 
-Base configs si staging profiles zilizo tayari kupakiwa. Hii ni checklist ya
-mabadiliko ya repo, si kusema kwamba files/workflow hizo mpya tayari zipo:
+Marekebisho ya staging sasa yameandikwa kwenye repo; angalia
+[runbook ya Actions](staging-actions.md) kwa orodha kamili ya variable/secret
+names, confirmations, password provisioning, partial-failure handling na exact
+commands zinazotumiwa na job.
 
-1. Tengeneza staging-specific configs au `env.staging` zilizokamilika. Named env
-   bindings/vars nyingi hazirithiwi kiotomatiki: declare KV/services/queues/AI/
-   workflows na vars zote zinazohitajika. Usitumie `--env staging` ukidhani profile
-   ambayo haijaandikwa itajitengeneza salama.
-2. Worker names: `platform-api-staging` (private) na `platform-gateway-staging`
-   (public). Gateway `API` service binding ielekee `platform-api-staging`.
-   Workflow ya API iwe na jina la staging, si shared future-production name.
-3. Badili KV placeholders kwa IDs halisi, R2 bucket iwe staging, Queues ziwe zile
-   zilizotengwa katika hatua 3. Thibitisha queue dispatch kabla ya namespace rename.
-4. Weka `ENVIRONMENT=staging` kwa zote mbili; usibadilishe private API kuwa public
-   ili kutatua service-binding error. Hakuna custom route/domain inayohitajika.
-5. Reconcile Wrangler/tooling schema. Lockfile ya sasa ina Wrangler **3.114.17**;
-   top-level gateway `ratelimits` si field inayotambuliwa na schema ya version
-   hiyo. Rate-limit binding ihakikiwe dhidi ya Wrangler version inayotumika badala
-   ya kutegemea ignored config/in-memory fallback. API `limits` pia ihakikiwe
-   dhidi ya schema/plan; kuweka `subrequests` kwenye config si uthibitisho wa cap.
-   Tooling upgrade/lockfile/config changes lazima zipitie CI na dry-run.
-6. Tengeneza manual **staging deploy** workflow: `workflow_dispatch`, `main` only,
-   protected Environment, least-privilege GitHub permissions, no PR secrets,
-   concurrency ya deployment moja, frozen lockfile, workspace build, config/policy
-   checks na Wrangler dry-run kwa Workers wote. Dry-run si live deployment proof.
-7. Deploy private API kwanza, provision Worker secrets salama, kisha deploy public
-   gateway yenye signing secret ileile na Clerk settings. Zuia eval/traffic mpaka
-   secret provisioning/readiness ikamilike. Thibitisha `workers_dev=false`, no
-   routes na preview-URL exposure settings za private API; health endpoint ya API
-   si auth boundary ya kuifanya public.
-8. Verify queues push consumers, Workflow binding/export, KV IDs na Worker names.
-   Kwa kuanzia `RERANKER_ADAPTER=noop` na graph URL unset ni supported degraded
-   setup, si uthibitisho wa GraphRAG/rerank acceptance. **Usiondoe events queue**:
-   metering ni sehemu ya release gate. Cron iwe daily tu; si Neon keep-alive.
-
-Usibonyeze base `deploy` script kabla ya checklist hii. Hakuna workflow ya deploy
-yenye jina la ku-run katika Actions hadi definition yake iwe imeandikwa,
-imekaguliwa na kuwekwa kwenye default branch. Tokens pekee hazitengenezi pipeline.
+- Base configs bado zina dev placeholders; staging renderer inasoma Environment
+  vars na kutoa `wrangler.staging.generated.json` iliyo gitignored.
+- Wrangler imepinned kwa 4.169.1, gateway ratelimit schema na API Workflow `name`
+  vimerekebishwa; Worker bundles zote mbili zinadry-run kwenye CI bila credentials.
+- API ni private na preview URLs zimezimwa; public gateway ina Clerk auth na
+  service binding ya staging. R2 bucket, KV, Workflow names ni staging-specific.
+- Queues `events`, `webhooks`, `ingest-jobs` zimetengwa kwa account hii ya staging;
+  usizi-rename bila handler changes. Reranker inaanza `noop`, graph URL unset.
+- Migration workflow inaunda role bila login kabla ya baseline, inakataa role
+  hatari, kisha huweka password kutoka Secret na kuthibitisha login/RLS.
+- Deploy workflow haisomi owner URL: inakagua application login, dry-runs configs,
+  kisha deploys API na gateway kwa secrets zilizounganishwa na Worker versions.
+- Manual jobs ni `main` only, zinahitaji green push CI na zinashare concurrency
+  group; hazideploy PR code yenye secrets wala kuendesha paid eval.
 
 ## 8. Vipimo vya deployment ya kwanza
 

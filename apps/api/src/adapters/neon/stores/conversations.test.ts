@@ -114,6 +114,40 @@ describe("Neon conversation SQL on embedded PostgreSQL", () => {
     await engine?.close();
   });
 
+  it("accepts the ordinary app_user in the staging role safety gate", async () => {
+    const check = readFileSync(
+      new URL("db/tests/staging_app_role.sql", ROOT),
+      "utf8",
+    );
+    await expect(engine.exec(check)).resolves.toBeDefined();
+  });
+  it.each([
+    ["BYPASSRLS", "ALTER ROLE app_user BYPASSRLS"],
+    ["CREATEROLE", "ALTER ROLE app_user CREATEROLE"],
+    [
+      "privileged membership",
+      "CREATE ROLE unsafe_staging_parent NOLOGIN; GRANT unsafe_staging_parent TO app_user",
+    ],
+    ["table ownership", "ALTER TABLE conversations OWNER TO app_user"],
+  ])(
+    "rejects %s even before staging migration/deployment",
+    async (_label, mutation) => {
+      const check = readFileSync(
+        new URL("db/tests/staging_app_role.sql", ROOT),
+        "utf8",
+      );
+      await engine.exec("RESET ROLE; BEGIN;");
+      try {
+        await engine.exec(mutation!);
+        await expect(engine.exec(check)).rejects.toThrow(
+          "unsafe_application_role",
+        );
+      } finally {
+        await engine.exec("ROLLBACK; SET ROLE app_user;");
+      }
+      await expect(engine.exec(check)).resolves.toBeDefined();
+    },
+  );
   it("runs as NOBYPASSRLS and fails closed without local tenant context", async () => {
     const role = await sql<{
       current_user: string;
