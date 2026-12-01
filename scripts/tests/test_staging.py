@@ -133,10 +133,26 @@ class StagingConfigSafety(unittest.TestCase):
         calls = run.call_args_list
         self.assertEqual(calls[0].args[1], "SELECT 1;")
         self.assertEqual(calls[1].args[1], migrate.PREPARE)
-        self.assertEqual(calls[-2].args[1], migrate.FINALIZE)
+        self.assertEqual(calls[-2].args[1], migrate.FINALIZE_TRANSACTION)
+        transaction = calls[-2].args[1]
+        self.assertTrue(transaction.startswith("BEGIN;\n"))
+        self.assertTrue(transaction.endswith("\nCOMMIT;\n"))
+        self.assertLess(transaction.index(migrate.FINALIZE), transaction.index(migrate.SCHEMA_CONTRACT))
+        self.assertIn("IF NOT r.rolcanlogin", transaction)
+        self.assertEqual(sum(migrate.SCHEMA_CONTRACT in c.args[1] for c in calls), 1)
         self.assertEqual(calls[-1].args[1], migrate.APP_CHECK)
         self.assertEqual(calls[-1].args[2]["PGUSER"], "app_user")
         self.assertFalse(any("seed_two_tenants" in c.args[1] for c in calls))
+
+    def test_failed_atomic_contract_does_not_attempt_application_login(self):
+        def check(label, text, env):
+            if text == migrate.FINALIZE_TRANSACTION:
+                raise migrate.GateFailure("database SQL gate failed")
+        with patch.dict(os.environ, fixture(), clear=True), patch.object(migrate, "run_gate", side_effect=check) as run:
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                migrate.main()
+        self.assertEqual(run.call_args_list[-1].args[1], migrate.FINALIZE_TRANSACTION)
+        self.assertFalse(any(c.args[1] == migrate.APP_CHECK for c in run.call_args_list))
 
     def test_validation_diagnostics_are_actionable_and_never_echo_inputs(self):
         env = fixture()
