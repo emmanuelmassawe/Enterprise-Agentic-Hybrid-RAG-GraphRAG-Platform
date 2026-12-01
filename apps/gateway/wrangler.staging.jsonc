@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "platform-gateway-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "routes": [],
+  "services": [
+    {
+      "binding": "API",
+      "service": "platform-api-staging"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "FLAGS",
+      "id": "REPLACE_AT_RENDER"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER",
+      "namespace_id": "1002",
+      "simple": {
+        "period": 10,
+        "limit": 100
+      }
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "staging",
+    "CORS_ALLOWED_ORIGINS": ""
+  }
+}

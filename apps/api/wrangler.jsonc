@@ -6,6 +6,7 @@
   // PRIVATE Worker (agent.md §5.1): no routes, workers_dev=false. Reachable
   // only through the gateway's service binding (and same-account Workflows/cron).
   "workers_dev": false,
+  "preview_urls": false,
   // Daily only: never keep Neon awake with frequent polling.
   "triggers": { "crons": ["23 2 * * *"] },
   "routes": [],
@@ -75,7 +76,7 @@
   "workflows": [
     {
       "binding": "INGESTION_WORKFLOW",
-      "workflow_name": "platform-ingestion",
+      "name": "platform-ingestion",
       "class_name": "IngestionWorkflow"
     }
   ]

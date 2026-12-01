@@ -105,6 +105,9 @@ run_owner -c "ALTER ROLE app_user LOGIN PASSWORD '$APP_PASSWORD'"
 log "asserting the schema contract the adapters rely on"
 run_owner -f - < "$TESTS_DIR/schema_contract.sql"
 
+log "checking staging app_user privilege/membership/ownership safety"
+run_owner -f - < "$TESTS_DIR/staging_app_role.sql"
+
 log "seeding two adversarial tenants"
 run_owner -f - < "$TESTS_DIR/seed_two_tenants.sql"
 

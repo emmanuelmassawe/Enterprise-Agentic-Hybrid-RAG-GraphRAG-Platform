@@ -71,8 +71,10 @@ governance — each gated on its acceptance criteria plus green CI.
 
 - [Cloudflare Workers staging guide (Kiswahili)](docs/cloudflare-staging.md):
   `workers.dev`, required resources/secrets, current config blockers and
-  GitHub Actions deployment order. The checked-in Wrangler configs still need
-  staging-specific values; the eval workflows do not deploy the app.
+  GitHub Actions deployment order.
+- [Staging Actions runbook (Kiswahili)](docs/staging-actions.md): exact Variables/
+  Secrets, safe app_user migrations and API→gateway deployment. Staging templates
+  require your resource IDs; eval workflows do not deploy the app.
 - [Phase-3 acceptance setup](evals/staging/README.md): run only after deployment,
   identity provisioning and synthetic corpus seeding.
 

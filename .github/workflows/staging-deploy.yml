@@ -1,0 +1,68 @@
+name: Deploy Workers staging (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type DEPLOY_SYNTHETIC_STAGING (deploys private API then public gateway; no paid eval)"
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: staging-control-plane
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'DEPLOY_SYNTHETIC_STAGING'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging-evals
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require successful main CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --branch main --event push --status completed --json conclusion --jq 'any(.[]; .conclusion == "success")' | grep -qx true
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - name: Install PostgreSQL client
+        run: sudo apt-get update -qq && sudo apt-get install -y postgresql-client
+      - name: Offline checks and workspace build
+        run: |
+          python3 -m unittest discover -s scripts/tests -v
+          pnpm --filter @platform/config policy:check
+          pnpm --filter @platform/api policies:check
+          pnpm --filter @platform/gateway plans:check
+          pnpm build
+      - name: Render, check database role, dry-run both bundles and deploy API then gateway
+        env:
+          STAGING_DEPLOY_CONFIRM: ${{ inputs.confirmation }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STAGING_CACHE_KV_ID: ${{ vars.STAGING_CACHE_KV_ID }}
+          STAGING_FLAGS_KV_ID: ${{ vars.STAGING_FLAGS_KV_ID }}
+          STAGING_LLM_TIER: ${{ vars.STAGING_LLM_TIER }}
+          AI_GATEWAY_BASE_URL: ${{ vars.AI_GATEWAY_BASE_URL }}
+          CLERK_ISSUER: ${{ vars.CLERK_ISSUER }}
+          CLERK_JWKS_URL: ${{ vars.CLERK_JWKS_URL }}
+          CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+          MAINTENANCE_TENANT_IDS: ${{ vars.MAINTENANCE_TENANT_IDS }}
+          STAGING_NEON_HOST: ${{ vars.STAGING_NEON_HOST }}
+          STAGING_NEON_DATABASE: ${{ vars.STAGING_NEON_DATABASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          GATEWAY_SIGNING_SECRET: ${{ secrets.GATEWAY_SIGNING_SECRET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python3 scripts/staging_deploy.py

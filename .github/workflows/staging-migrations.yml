@@ -1,0 +1,44 @@
+name: Staging schema migrations (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type MIGRATE_STAGING_ONLY (schema changes and app_user password installation; no test fixtures)"
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: staging-control-plane
+  cancel-in-progress: false
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'MIGRATE_STAGING_ONLY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging-evals
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require successful main CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --branch main --event push --status completed --json conclusion --jq 'any(.[]; .conclusion == "success")' | grep -qx true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Offline staging safety checks (no credentials)
+        run: python3 -m unittest discover -s scripts/tests -v
+      - name: Install PostgreSQL client
+        run: sudo apt-get update -qq && sudo apt-get install -y postgresql-client
+      - name: Apply schema, install app password and verify NOBYPASSRLS login
+        env:
+          STAGING_MIGRATION_CONFIRM: ${{ inputs.confirmation }}
+          STAGING_NEON_HOST: ${{ vars.STAGING_NEON_HOST }}
+          STAGING_NEON_DATABASE: ${{ vars.STAGING_NEON_DATABASE }}
+          STAGING_DATABASE_OWNER_URL: ${{ secrets.STAGING_DATABASE_OWNER_URL }}
+          STAGING_APP_DB_PASSWORD: ${{ secrets.STAGING_APP_DB_PASSWORD }}
+        run: python3 scripts/staging_migrate.py

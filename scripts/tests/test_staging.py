@@ -1,0 +1,183 @@
+"""No network/credentials: staging config, role migration and deployment safety."""
+import json
+import contextlib
+import io
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import staging_config as config  # noqa: E402
+import staging_migrate as migrate  # noqa: E402
+import staging_deploy as deploy  # noqa: E402
+
+
+def fixture():
+    return {
+        "CLOUDFLARE_ACCOUNT_ID": "a" * 32, "STAGING_CACHE_KV_ID": "b" * 32,
+        "STAGING_FLAGS_KV_ID": "c" * 32, "CLERK_ISSUER": "https://synthetic.clerk.accounts.dev",
+        "CLERK_JWKS_URL": "https://synthetic.clerk.accounts.dev/.well-known/jwks.json",
+        "AI_GATEWAY_BASE_URL": "https://gateway.ai.cloudflare.com/v1/" + "a" * 32 + "/platform-staging",
+        "STAGING_LLM_TIER": "free", "STAGING_NEON_HOST": "ep-staging.us-east-2.aws.neon.tech",
+        "STAGING_NEON_DATABASE": "neondb",
+        "STAGING_DATABASE_OWNER_URL": "postgresql://neondb_owner:synthetic-owner@ep-staging.us-east-2.aws.neon.tech/neondb?sslmode=require",
+        "STAGING_APP_DB_PASSWORD": "synthetic-long-app-password-123456789",
+        "STAGING_DATABASE_URL": "postgresql://app_user:synthetic-long-app-password-123456789@ep-staging.us-east-2.aws.neon.tech/neondb?sslmode=require",
+        "GATEWAY_SIGNING_SECRET": "synthetic-long-signing-secret-123456789",
+        "R2_ACCESS_KEY_ID": "synthetic-r2-key", "R2_SECRET_ACCESS_KEY": "synthetic-r2-secret",
+        "GEMINI_API_KEY": "synthetic-provider-key", "CLOUDFLARE_API_TOKEN": "synthetic-deploy-token",
+        "STAGING_DEPLOY_CONFIRM": "DEPLOY_SYNTHETIC_STAGING",
+        "STAGING_MIGRATION_CONFIRM": "MIGRATE_STAGING_ONLY",
+        "PATH": os.environ["PATH"],
+    }
+
+
+class StagingConfigSafety(unittest.TestCase):
+    def test_only_nonsecret_staging_config_and_private_api(self):
+        env = fixture()
+        docs = config.render(env)
+        serialized = json.dumps(docs)
+        for key in ("STAGING_DATABASE_URL", "STAGING_DATABASE_OWNER_URL", "GATEWAY_SIGNING_SECRET", "GEMINI_API_KEY", "CLOUDFLARE_API_TOKEN", "R2_SECRET_ACCESS_KEY"):
+            self.assertNotIn(env[key], serialized)
+        api, gateway = docs["api"], docs["gateway"]
+        self.assertFalse(api["workers_dev"])
+        self.assertFalse(api["preview_urls"])
+        self.assertEqual(api["routes"], [])
+        self.assertTrue(gateway["workers_dev"])
+        self.assertFalse(gateway["preview_urls"])
+        self.assertEqual(gateway["services"][0]["service"], api["name"])
+        self.assertEqual(api["triggers"]["crons"], ["23 2 * * *"])
+        self.assertEqual({c["queue"] for c in api["queues"]["consumers"]}, {"events", "webhooks"})
+        self.assertEqual(api["vars"]["ENVIRONMENT"], "staging")
+        self.assertEqual(gateway["vars"]["ENVIRONMENT"], "staging")
+        self.assertEqual(gateway["ratelimits"][0]["name"], "RATE_LIMITER")
+
+    def test_refuses_placeholders_urls_wildcards_and_inconsistent_targets(self):
+        for key, value in [("CLOUDFLARE_ACCOUNT_ID", "0" * 32), ("STAGING_CACHE_KV_ID", "placeholder"),
+                           ("STAGING_FLAGS_KV_ID", "b" * 32), ("STAGING_LLM_TIER", "dev"),
+                           ("CLERK_ISSUER", "http://issuer.invalid"), ("CLERK_JWKS_URL", "https://other.invalid/.well-known/jwks.json"),
+                           ("AI_GATEWAY_BASE_URL", "https://evil.invalid"), ("CORS_ALLOWED_ORIGINS", "*"),
+                           ("MAINTENANCE_TENANT_IDS", "not-uuid")]:
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    config.render({**fixture(), key: value})
+
+    def test_expected_neon_target_tls_and_safe_app_credentials(self):
+        env = fixture()
+        app = migrate.connection(env, application=True)
+        self.assertEqual(app["PGUSER"], "app_user")
+        self.assertEqual(app["PGPASSWORD"], env["STAGING_APP_DB_PASSWORD"])
+        self.assertNotIn("DATABASE_URL", app)
+        for key, value in [("STAGING_NEON_HOST", "ep-production.us-east-2.aws.neon.tech"),
+                           ("STAGING_NEON_DATABASE", "other-db"), ("STAGING_APP_DB_PASSWORD", "short"),
+                           ("STAGING_DATABASE_OWNER_URL", env["STAGING_DATABASE_OWNER_URL"].replace("require", "disable")),
+                           ("STAGING_DATABASE_OWNER_URL", env["STAGING_DATABASE_OWNER_URL"] + "&options=bad"),
+                           ("STAGING_DATABASE_OWNER_URL", env["STAGING_DATABASE_OWNER_URL"].replace("neondb_owner", "app_user"))]:
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    migrate.connection({**env, key: value})
+
+    def test_deploy_rejects_owner_login_and_bad_app_connections(self):
+        env = fixture()
+        for url in [env["STAGING_DATABASE_OWNER_URL"], env["STAGING_DATABASE_URL"].replace("require", "disable"),
+                    env["STAGING_DATABASE_URL"].replace("ep-staging.", "ep-other."),
+                    env["STAGING_DATABASE_URL"] + "&options=bad"]:
+            with self.assertRaises(ValueError):
+                deploy.secrets({**env, "STAGING_DATABASE_URL": url})
+        self.assertNotIn("STAGING_DATABASE_OWNER_URL", json.dumps(deploy.secrets(env)))
+
+    def test_psql_has_no_secret_argv_no_rc_and_no_diagnostics(self):
+        env = migrate.connection(fixture())
+        with patch.object(migrate.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            migrate.run_gate("synthetic", migrate.FINALIZE, env)
+        argv = run.call_args.args[0]
+        self.assertIn("-X", argv)
+        self.assertNotIn(env["PGPASSWORD"], str(argv))
+        self.assertEqual(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
+        self.assertNotIn("shell", run.call_args.kwargs)
+        self.assertIn("\\getenv staging_password STAGING_APP_DB_PASSWORD", run.call_args.kwargs["input"])
+        self.assertIn("NOBYPASSRLS", migrate.PREPARE)
+        self.assertIn("NOLOGIN", migrate.PREPARE)
+        self.assertIn("rolbypassrls", migrate.ROLE_CHECK)
+        self.assertIn("pg_auth_members", migrate.ROLE_CHECK)
+
+    def test_migration_stops_on_failure_without_printing_raw_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            executable = Path(temp) / "psql"
+            executable.write_text('#!/bin/sh\necho "private owner password" >&2\nexit 1\n')
+            executable.chmod(0o700)
+            env = {**os.environ, **fixture(), "PATH": temp + ":" + os.environ["PATH"]}
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/staging_migrate.py")], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("private owner password", result.stdout + result.stderr)
+        self.assertNotIn("synthetic-owner", result.stdout + result.stderr)
+        self.assertNotIn("PASS:", result.stdout)
+
+    def test_migration_requires_confirmation_before_any_psql(self):
+        with patch.dict(os.environ, {**fixture(), "STAGING_MIGRATION_CONFIRM": "wrong"}, clear=True), patch.object(migrate, "run_gate") as run:
+            with self.assertRaises(SystemExit):
+                migrate.main()
+            run.assert_not_called()
+
+    def test_migration_orders_role_schema_password_and_actual_login_checks(self):
+        with patch.dict(os.environ, fixture(), clear=True), patch.object(migrate, "run_gate") as run:
+            with contextlib.redirect_stdout(io.StringIO()):
+                migrate.main()
+        calls = run.call_args_list
+        self.assertEqual(calls[0].args[1], migrate.PREPARE)
+        self.assertEqual(calls[-2].args[1], migrate.FINALIZE)
+        self.assertEqual(calls[-1].args[1], migrate.APP_CHECK)
+        self.assertEqual(calls[-1].args[2]["PGUSER"], "app_user")
+        self.assertFalse(any("seed_two_tenants" in c.args[1] for c in calls))
+
+    def test_deploy_secrets_are_version_bound_private_and_removed(self):
+        seen = []
+        with patch.object(deploy, "run_gate"), patch.object(deploy.subprocess, "run") as run:
+            def observe(argv, **kwargs):
+                self.assertNotIn("STAGING_DATABASE_OWNER_URL", kwargs["env"])
+                self.assertNotIn("STAGING_DATABASE_URL", kwargs["env"])
+                self.assertNotIn(fixture()["GEMINI_API_KEY"], str(argv))
+                if "--secrets-file" in argv:
+                    path = Path(argv[argv.index("--secrets-file") + 1])
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                    data = json.loads(path.read_text())
+                    self.assertIn("GATEWAY_SIGNING_SECRET", data)
+                    seen.append(path)
+                return subprocess.CompletedProcess(argv, 0)
+            run.side_effect = observe
+            with contextlib.redirect_stdout(io.StringIO()):
+                deploy.deploy(fixture())
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(all(not path.exists() for path in seen))
+        calls = run.call_args_list
+        self.assertTrue(all("--dry-run" in c.args[0] for c in calls[:2]))
+        self.assertTrue(all("--secrets-file" in c.args[0] for c in calls[2:]))
+        self.assertTrue(str(calls[2].kwargs["cwd"]).endswith("apps/api"))
+        self.assertTrue(str(calls[3].kwargs["cwd"]).endswith("apps/gateway"))
+
+    def test_deploy_does_not_mutate_cloudflare_if_preflight_fails(self):
+        with patch.object(deploy, "run_gate", side_effect=RuntimeError("db unavailable")), patch.object(deploy.subprocess, "run") as run:
+            with self.assertRaises(RuntimeError):
+                deploy.deploy(fixture())
+            run.assert_not_called()
+
+    def test_workflows_are_main_only_protected_manual_and_serialized(self):
+        for name in ("staging-deploy.yml", "staging-migrations.yml"):
+            text = (ROOT / ".github/workflows" / name).read_text()
+            self.assertIn("workflow_dispatch:", text)
+            self.assertIn("github.ref == 'refs/heads/main'", text)
+            self.assertIn("environment: staging-evals", text)
+            self.assertIn("group: staging-control-plane", text)
+            self.assertIn("cancel-in-progress: false", text)
+            self.assertNotIn("pull_request_target", text)
+            self.assertNotIn("upload-artifact", text)
+        self.assertNotIn("STAGING_DATABASE_OWNER_URL", (ROOT / ".github/workflows/staging-deploy.yml").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4,6 +4,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
+  "preview_urls": false,
   "compatibility_flags": [],
   // Service binding to the private api Worker (agent.md §5.1). The api
   // Worker has no routes and workers_dev=false — this binding is the only
@@ -26,12 +27,7 @@
   // to a Cloudflare location — a backstop, not billing-grade enforcement.
   // The TenantBudget Durable Object (Phase 5) is the strong check.
   "ratelimits": [
-    {
-      "binding": "RATE_LIMITER",
-      "name": "gateway-rl",
-      "period": 10,
-      "limit": 100
-    }
+    { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "period": 10, "limit": 100 } }
   ],
   "vars": {
     "ENVIRONMENT": "dev",
