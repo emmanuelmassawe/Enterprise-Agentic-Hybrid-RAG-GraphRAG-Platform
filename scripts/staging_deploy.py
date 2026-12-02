@@ -13,30 +13,48 @@ import tempfile
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from staging_config import ROOT, render
-from staging_migrate import APP_CHECK, ROLE_CHECK, run_gate
+from staging_migrate import APP_CHECK, ROLE_CHECK, GateFailure, run_gate
+
+
+class DeployValidation(ValueError):
+    """Only fixed reviewed messages, never secret values or parser errors."""
 
 
 def secrets(env):
     def need(key):
         value = env.get(key, "")
         if not value or "\x00" in value:
-            raise ValueError("missing deployment secret")
+            raise DeployValidation(f"{key} is missing, empty or contains NUL")
         return value
     signing = need("GATEWAY_SIGNING_SECRET")
     if len(signing) < 32:
-        raise ValueError("weak signing secret")
+        raise DeployValidation("GATEWAY_SIGNING_SECRET must have at least 32 characters")
     app_url = need("STAGING_DATABASE_URL")
-    url = urlsplit(app_url)
-    q = parse_qs(url.query)
-    if (url.scheme not in ("postgres", "postgresql") or url.hostname != need("STAGING_NEON_HOST")
-            or "-pooler." in (url.hostname or "") or url.port not in (None, 5432)
-            or unquote(url.username or "") != "app_user"
-            or unquote(url.path[1:]) != need("STAGING_NEON_DATABASE") or url.fragment
-            or set(q) - {"sslmode", "channel_binding"}
-            or q.get("sslmode") not in (["require"], ["verify-full"])
-            or ("channel_binding" in q and q["channel_binding"] != ["require"])
-            or len(unquote(url.password or "")) < 32):
-        raise ValueError("invalid staging application connection")
+    if any(c.isspace() for c in app_url) or any(c in app_url for c in ("'", '\"')):
+        raise DeployValidation("STAGING_DATABASE_URL must be a URI only, without psql wrapper, quotes or whitespace")
+    try:
+        url = urlsplit(app_url)
+        host, port = url.hostname, url.port
+        q = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        raise DeployValidation("STAGING_DATABASE_URL has invalid URI, port or query syntax") from None
+    if url.scheme not in ("postgres", "postgresql") or url.fragment:
+        raise DeployValidation("STAGING_DATABASE_URL requires a PostgreSQL URI with no fragment; percent-encode password characters")
+    if host != need("STAGING_NEON_HOST") or "-pooler." in (host or ""):
+        raise DeployValidation("STAGING_DATABASE_URL must match the direct STAGING_NEON_HOST, not a pooler endpoint")
+    if port not in (None, 5432):
+        raise DeployValidation("STAGING_DATABASE_URL port must be 5432 or omitted")
+    if unquote(url.username or "") != "app_user":
+        raise DeployValidation("STAGING_DATABASE_URL username must be app_user, not the owner")
+    if unquote(url.path[1:]) != need("STAGING_NEON_DATABASE"):
+        raise DeployValidation("STAGING_DATABASE_URL database must match STAGING_NEON_DATABASE")
+    if set(q) - {"sslmode", "channel_binding"} or any("" in values for values in q.values()):
+        raise DeployValidation("STAGING_DATABASE_URL query allows only nonempty sslmode and channel_binding")
+    if (q.get("sslmode") not in (["require"], ["verify-full"])
+            or ("channel_binding" in q and q["channel_binding"] != ["require"])):
+        raise DeployValidation("STAGING_DATABASE_URL requires sslmode=require or verify-full; channel_binding must be require if supplied")
+    if len(unquote(url.password or "")) < 32:
+        raise DeployValidation("STAGING_DATABASE_URL must contain the app password of at least 32 characters, percent-encoded correctly")
     api = {"DATABASE_URL": app_url, "GATEWAY_SIGNING_SECRET": signing,
            "R2_ACCESS_KEY_ID": need("R2_ACCESS_KEY_ID"),
            "R2_SECRET_ACCESS_KEY": need("R2_SECRET_ACCESS_KEY"),
@@ -46,12 +64,19 @@ def secrets(env):
 
 def deploy(env):
     if env.get("STAGING_DEPLOY_CONFIRM") != "DEPLOY_SYNTHETIC_STAGING":
-        raise ValueError("confirmation required")
-    configs = render(env)
+        raise DeployValidation("confirmation must be DEPLOY_SYNTHETIC_STAGING")
+    print("START: staging non-secret configuration validation", flush=True)
+    try:
+        configs = render(env)
+    except Exception:
+        raise DeployValidation("staging config invalid; check Account/KV IDs, Clerk issuer/JWKS, AI Gateway URL, LLM tier and optional CORS/tenant UUIDs") from None
+    print("PASS: staging non-secret configuration validation", flush=True)
+    print("START: staging deployment secret validation", flush=True)
     values = secrets(env)
     token = env.get("CLOUDFLARE_API_TOKEN", "")
     if not token:
-        raise ValueError("deployment token required")
+        raise DeployValidation("CLOUDFLARE_API_TOKEN is missing or empty")
+    print("PASS: staging deployment secret validation (not authentication proof)", flush=True)
     # Independent read-only/non-mutating role/login gate on every deployment.
     # A workflow completion is not proof that this app password/role is safe now.
     url = urlsplit(values["api"]["DATABASE_URL"])
@@ -72,6 +97,7 @@ def deploy(env):
             path.write_text(json.dumps(configs[name], indent=2) + "\n")
             base = ["pnpm", "exec", "wrangler", "deploy", "--config", path.name, "--no-upload-source-maps"]
             for command, label in [(base + ["--dry-run", "--outdir", str(private / name)], "bundle dry run")]:
+                print(f"START: staging {name} {label} (no deployment)", flush=True)
                 subprocess.run(command, cwd=cwd, env=child, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, check=True, timeout=180)
                 print(f"PASS: staging {name} {label}", flush=True)
@@ -79,6 +105,7 @@ def deploy(env):
             path = private / f"{name}-secrets.json"
             path.touch(mode=0o600)
             path.write_text(json.dumps(values[name]))
+            print(f"START: staging {name} deployment (Cloudflare mutation may begin)", flush=True)
             subprocess.run(["pnpm", "exec", "wrangler", "deploy", "--config", "wrangler.staging.generated.json",
                             "--secrets-file", str(path), "--no-upload-source-maps"],
                            cwd=ROOT / "apps" / name, env=child, check=True, timeout=300,
@@ -91,6 +118,12 @@ def deploy(env):
 def main():
     try:
         deploy(os.environ)
+    except DeployValidation as error:
+        raise SystemExit("FAIL: input validation: " + str(error)
+                         + ". No database commands or Cloudflare deployments were run.") from None
+    except GateFailure as error:
+        raise SystemExit("FAIL: database preflight: " + str(error)
+                         + ". No Cloudflare deployment was attempted.") from None
     except Exception:
         raise SystemExit("FAIL: staging deployment stopped; raw diagnostics withheld. Private API may already be updated; inspect deployment status before retry. No automatic rollback or acceptance claimed.") from None
 

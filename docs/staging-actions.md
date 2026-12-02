@@ -191,6 +191,25 @@ kubaki. Rotation ya app password/signing secret inaweza kukatisha requests kati
 ya hatua; hii si zero-downtime rollout. Review statuses, rekebisha config na rerun
 kwa utaratibu. Workflows hizi haziendeshi paid model eval wala ku-deploy Python.
 
+### Kutambua deploy failure kabla ya Cloudflare
+
+Deploy script inachapisha `START:`/`PASS:` kwa non-secret config validation,
+secret validation, DB preflight, bundle dry-runs na kila Worker deployment.
+`***` kwenye Actions ni masking tu: haithibitishi URI, password length au token
+permissions. Input validation failure sasa inataja rule/setting bila kuonyesha
+value na kuthibitisha kuwa hakuna DB command wala Cloudflare deploy iliyoanza.
+
+Hasa kagua `STAGING_DATABASE_URL` iwe URI ya `app_user`, direct staging host na
+exact database, TLS, password ile ya migration (>=32 characters), si owner URL,
+`psql '…'` wrapper au quotes. `GATEWAY_SIGNING_SECRET` pia inahitaji >=32 characters.
+Usibadilishe Cloudflare permissions kwa failure inayotokea kabla ya DB preflight.
+
+DB gate failure haifanyi Cloudflare deployment. Baada ya `START: staging api
+deployment`, failure inaweza kuwa partial; kagua provider status kabla ya retry.
+Raw provider errors bado hazichapishwi. Code fix hutumika kupitia **Run workflow
+mpya kwenye main baada ya merge/green CI**, si rerun iliyopinned kwa commit ya zamani.
+Share START/PASS/FAIL pekee; kamwe secret values au env blocks.
+
 ## F. Verify baada ya deploy
 
 URL inayotarajiwa ikiwa subdomain yako bado ni `emmanuellelo.workers.dev`:
