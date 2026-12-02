@@ -9,10 +9,6 @@
   "triggers": {
     "crons": ["23 2 * * *"]
   },
-  "limits": {
-    "cpu_ms": 30000,
-    "subrequests": 50
-  },
   "vars": {
     "ENVIRONMENT": "staging",
     "LLM_TIER": "free",

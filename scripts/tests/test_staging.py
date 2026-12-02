@@ -57,6 +57,22 @@ class StagingConfigSafety(unittest.TestCase):
         self.assertEqual(gateway["vars"]["ENVIRONMENT"], "staging")
         self.assertEqual(gateway["ratelimits"][0]["name"], "RATE_LIMITER")
 
+    def test_staging_uses_provider_plan_limits_without_paid_custom_overrides(self):
+        for name, doc in config.render(fixture()).items():
+            with self.subTest(worker=name):
+                # No cpu_ms/subrequests overrides: Free plan rejects custom CPU
+                # limits; provider account/plan quotas remain in force.
+                self.assertNotIn("limits", doc)
+                self.assertEqual(doc["vars"]["ENVIRONMENT"], "staging")
+                self.assertFalse(doc["preview_urls"])
+        api = config.render(fixture())["api"]
+        self.assertFalse(api["workers_dev"])
+        self.assertEqual(api["routes"], [])
+        self.assertEqual(api["vars"]["RERANKER_ADAPTER"], "noop")
+        # STAGING_LLM_TIER is a separate provider/data-handling setting, not
+        # Workers billing and must not reintroduce paid custom CPU limits.
+        self.assertNotIn("limits", config.render({**fixture(), "STAGING_LLM_TIER": "paid"})["api"])
+
     def test_refuses_placeholders_urls_wildcards_and_inconsistent_targets(self):
         for key, value in [("CLOUDFLARE_ACCOUNT_ID", "0" * 32), ("STAGING_CACHE_KV_ID", "placeholder"),
                            ("STAGING_FLAGS_KV_ID", "b" * 32), ("STAGING_LLM_TIER", "dev"),
