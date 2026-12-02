@@ -151,8 +151,10 @@ END $seed$;
 -- iterative scan counts dead tuples against its scan budget, so the second run
 -- would measure a half-dead index and could starve — a non-deterministic failure
 -- that has nothing to do with the recall under test. REINDEX gives both runs the
--- same clean, freshly-built graph (it also re-rolls the random element levels,
--- but over well-separated clusters the build is stable). Run as owner.
+-- same clean, freshly-built graph, with new random element levels. Migration
+-- 0006 strengthens the production chunk graph after independent builds exposed
+-- empty neighborhoods at m=16; the corpus and assertions are unchanged (ADR-0019).
+-- Run as owner.
 REINDEX INDEX chunks_embedding_hnsw;
 
 -- Real planner statistics. Without them every predicate estimates rows=1 and the

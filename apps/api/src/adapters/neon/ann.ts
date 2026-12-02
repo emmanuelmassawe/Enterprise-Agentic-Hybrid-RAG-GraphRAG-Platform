@@ -19,8 +19,9 @@ import type { TenantDb } from "./tenant.js";
  * filter AFTER the index scan, so with the default `hnsw.ef_search = 40` a
  * predicate matching ~10% of the corpus hands the executor 40 candidates it
  * mostly rejects and `LIMIT 10` comes back empty. Iterative scans keep walking
- * the graph until the LIMIT is filled. Measured: recall@10 of 0.000 without it,
- * 1.000 with it.
+ * reachable candidates, but do not guarantee a filled LIMIT on a poorly
+ * connected graph. Migration 0006 strengthens the chunk graph (ADR-0019);
+ * the independent-build SQL gate still measures cardinality and recall.
  *
  * `scan_mem_multiplier` is headroom for scale, not a fix for the test corpus. An
  * iterative scan loads every element it visits into `work_mem x multiplier`

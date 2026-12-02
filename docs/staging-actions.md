@@ -249,3 +249,14 @@ Usiongeze Global API Key, ku-upgrade billing, kuondoa limits au kuongeza all-acc
 permissions kwa kubahatisha. Review safe category kwanza. Staging profile CPU
 limit ni 30000ms; LLM tier `free` si Workers billing plan. Deployment success na
 model/Phase-3 acceptance bado ni mambo tofauti.
+
+### Migration 0006: chunk HNSW rebuild
+
+Main ilipata genuine filtered-ANN failure kwenye graph build moja. Migration
+0006 inaongeza chunk graph connectivity na ku-REINDEX; recall/cardinality/RLS
+gates hazijapunguzwa. Soma [ADR-0019](adr/0019-filtered-ann-graph-connectivity.md).
+REINDEX hii inablock writes: chagua maintenance window, hakikisha hakuna writers
+au real corpus kubwa kabla ya run. Main CI ikipita baada ya merge, endesha
+**migration workflow mpya kwenye main kabla ya deploy** ili staging ipate index
+settings mpya. Usiongeze timeout, privileges au bypass gates ili kulazimisha
+rebuild ipite bila review. Local tests si live latency/Phase-3 acceptance.
