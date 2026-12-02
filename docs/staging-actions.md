@@ -180,8 +180,13 @@ zimezimwa kwa wote. Gateway rate limiter ni binding halisi `RATE_LIMITER`, names
 `1002`; base dev namespace ni `1001`. Queues bado ni `events`/`webhooks` ili consumer
 handler itambue majina; usizi-rename bila code/test update.
 
-Workers limits kwenye staging ni CPU 30000ms na subrequests 50: hakikisha account
-plan inaziruhusu. Hizi si spend cap za provider. Usilete real tenant data kwenye
+Staging configs sasa **hazina custom `limits` overrides**: zinatumia CPU,
+subrequest na quota limits za account/Workers plan yenyewe. Hii inaondoa custom
+CPU setting iliyokataliwa kwenye Free plan; haiongezi CPU budget ya Free wala
+kubadilisha billing. Free staging ni ya smoke tests kwanza (deploy, health,
+Clerk auth na DB binding). Ingestion, signing/crypto, agent na model requests
+zinaweza bado kufikia runtime limits; usizitangaze accepted kwa deploy tu.
+Hizi si spend cap za provider. Usilete real tenant data kwenye
 Gemini free tier; dashboard privacy/logging na billing controls bado ni jukumu la
 operator. API Gateway authentication mode ikiwa inahitaji credential ya ziada
 ambayo adapter haijawekwa kupeleka, deploy pekee haitathibitisha model calls.
@@ -246,8 +251,8 @@ inaweza kuwa na warnings zisizohusika). Unknown category hubaki generic badala
 ya kuvuja data. Secret temp files zinafutwa hata command ikifeli.
 
 Usiongeze Global API Key, ku-upgrade billing, kuondoa limits au kuongeza all-account
-permissions kwa kubahatisha. Review safe category kwanza. Staging profile CPU
-limit ni 30000ms; LLM tier `free` si Workers billing plan. Deployment success na
+permissions kwa kubahatisha. Review safe category kwanza. Custom CPU override ya zamani ya 30000ms imeondolewa kwenye staging profile;
+provider plan defaults sasa hutumika. LLM tier `free` si Workers billing plan. Deployment success na
 model/Phase-3 acceptance bado ni mambo tofauti.
 
 ### Migration 0006: chunk HNSW rebuild
@@ -260,3 +265,22 @@ au real corpus kubwa kabla ya run. Main CI ikipita baada ya merge, endesha
 **migration workflow mpya kwenye main kabla ya deploy** ili staging ipate index
 settings mpya. Usiongeze timeout, privileges au bypass gates ili kulazimisha
 rebuild ipite bila review. Local tests si live latency/Phase-3 acceptance.
+
+### Workers Free smoke-test rollout
+
+Ikiwa deploy ilikataa CPU setting, tumia code mpya ya main baada ya review/merge
+na green CI: staging config haiombi tena custom CPU/subrequest overrides. Hakuna
+Variable mpya, Secret change, DB migration mpya au billing upgrade inayohitajika
+kwa config change hii. Base development config haijabadilishwa. Kagua partial
+API deployment/resource status kwanza, kisha anza **Run workflow mpya** ya deploy
+kwenye main na `DEPLOY_SYNTHETIC_STAGING` (si rerun ya commit ya zamani).
+
+DB role/RLS preflight, bundle dry-runs, private API, Clerk auth na version-bound
+secrets bado ni mandatory. Resources nyingine (Queues/Workflows/AI) zinaweza kuwa
+na account availability/quota/permission requirements tofauti: kuondoa CPU
+override si guarantee kuwa deploy nzima itapita. Usibadilishe permissions/billing
+bila sababu maalumu. Mabadiliko haya hayazimi endpoints au scheduled handlers;
+ni config compatibility change, si runtime feature restriction wala cost cap.
+Anza health/auth/binding smoke tests; model calls/ingestion bado zinahitaji
+approval na synthetic data, na zinaweza kufikia Free CPU limits. Capture fixed
+safe error category ikiwa deploy itafeli, bila raw logs au secrets.
