@@ -228,3 +228,24 @@ URL inayotarajiwa ikiwa subdomain yako bado ni `emmanuellelo.workers.dev`:
 Python ingestion host, synthetic corpus/gold IDs, embedding accounting calibration,
 reviewed baselines na live evals bado zinahitajika kwa Phase-3 acceptance. Usiwashe
 `PHASE3_EVALS_ENABLED` kwa sababu deploy command imerudisha success tu.
+
+### Cloudflare deploy inaanza lakini command inafeli
+
+Ikiwa DB preflight na bundles zimepita lakini hakuna `PASS: deployed staging api`,
+hii si URI-validation failure. API upload au resource updates zinaweza kuwa
+zimefanyika kabla ya error. Kagua Workers & Pages → `platform-api-staging` →
+Deployments na pia Workflow/Queues status kabla ya retry; gateway command
+haiendeshwi baada ya API command kufeli.
+
+Wrapper huchunguza combined Wrangler output kwa muda katika memory na kutoa
+**fixed allowlisted categories tu**, kama authorization rejection, Worker
+validation rejection au possible CPU/paid-plan requirement. Hai-print raw logs,
+URLs, numeric error strings zisizotambuliwa au snippets; disk logs zimezimwa na
+hakuna raw diagnostic artifact. Hints si uthibitisho wa root cause (output
+inaweza kuwa na warnings zisizohusika). Unknown category hubaki generic badala
+ya kuvuja data. Secret temp files zinafutwa hata command ikifeli.
+
+Usiongeze Global API Key, ku-upgrade billing, kuondoa limits au kuongeza all-account
+permissions kwa kubahatisha. Review safe category kwanza. Staging profile CPU
+limit ni 30000ms; LLM tier `free` si Workers billing plan. Deployment success na
+model/Phase-3 acceptance bado ni mambo tofauti.
