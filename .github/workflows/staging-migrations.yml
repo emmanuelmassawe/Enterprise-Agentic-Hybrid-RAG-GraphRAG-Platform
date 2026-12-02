@@ -25,8 +25,7 @@ jobs:
       - name: Require successful main CI for this exact commit
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --branch main --event push --status completed --json conclusion --jq 'any(.[]; .conclusion == "success")' | grep -qx true
+        run: python3 scripts/require_main_ci.py
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

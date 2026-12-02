@@ -21,7 +21,7 @@ passwords, user JWTs, signing secret au tokens kwenye chat/PR.
 
 GitHub repo → Settings → Environments → `staging-evals`. Weka required reviewers,
 zuia self-review na restrict deployment branches kwa `main` ikiwa plan inaruhusu.
-Workflows zinakagua `main` na successful **push CI ya commit hiyo hiyo** pia; hii
+Workflows zinakagua `main` na successful **CI ya commit hiyo hiyo kwenye main (push au manual CI)** pia; hii
 si mbadala wa Environment protection au review ya code inayopokea secrets.
 
 | Variable | Thamani |
@@ -159,7 +159,7 @@ main**; rerun ya run ya zamani hutumia code/commit ya zamani.
 2. Actions → **Deploy Workers staging (manual)** → `main`.
 3. Confirmation: **`DEPLOY_SYNTHETIC_STAGING`**. Approve environment deployment.
 4. Workflow:
-   - inahitaji successful main push CI ya commit hiyo hiyo;
+   - inahitaji successful main CI ya commit hiyo hiyo (push au manual);
    - offline safety/policy/bundle checks + workspace build;
    - renders configs kutoka `apps/*/wrangler.staging.jsonc`;
    - inajaribu actual `app_user` login/RLS/privilege gate **kabla ya Cloudflare mutation**;
@@ -284,3 +284,23 @@ ni config compatibility change, si runtime feature restriction wala cost cap.
 Anza health/auth/binding smoke tests; model calls/ingestion bado zinahitaji
 approval na synthetic data, na zinaweza kufikia Free CPU limits. Capture fixed
 safe error category ikiwa deploy itafeli, bila raw logs au secrets.
+
+### Deploy/migrations zinasimama kwenye exact-commit CI gate
+
+Green CI ya commit ya zamani au PR haitoshi. Gate inahitaji full `ci.yml` iwe
+completed/success kwa **SHA hiyo hiyo**, branch `main`, repository hii, na event
+`push` au `workflow_dispatch`. Manual CI inaendesha jobs zote zilezile; hakuna
+quality/SQL/security gate inayorukwa. API/permission error inafail closed pia.
+
+Ikiwa auto push CI haikuanzishwa baada ya merge:
+
+1. Actions → **ci** → **Run workflow** → branch **main**. Manual trigger itapatikana
+   baada ya mabadiliko ya workflow hii ku-review/merge kwenye main.
+2. Subiri **jobs zote** zipite. Failure irekebishwe; usipite gate kwa CI ya zamani.
+3. Anza **staging Run workflow mpya** kwenye main hiyo hiyo. Ikiwa main imepata
+   commit nyingine tangu CI, commit mpya nayo inahitaji full CI.
+
+Ikiwa run ipo lakini bado inaendelea, subiri. Ikiwa haipo kwenye Actions list,
+check workflow enabled/Actions permissions na approval ya GitHub inayohitajika.
+Hakuna staging Secret inayohitajika kubadilishwa kwa missing-CI failure. Gate
+haianzishe CI/deployment yenyewe wala kuendesha polling/retry ili kulazimisha pass.
