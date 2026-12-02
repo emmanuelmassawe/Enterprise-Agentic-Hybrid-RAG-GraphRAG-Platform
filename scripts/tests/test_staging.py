@@ -286,6 +286,56 @@ class StagingConfigSafety(unittest.TestCase):
         self.assertTrue(str(calls[2].kwargs["cwd"]).endswith("apps/api"))
         self.assertTrue(str(calls[3].kwargs["cwd"]).endswith("apps/gateway"))
 
+    def test_provider_output_maps_to_fixed_categories_without_leaking(self):
+        for raw, expected in [
+            ("private-token [code: 10000] private-url", "authorization rejected"),
+            ("private-password [code: 10021]", "Worker validation rejected"),
+            ("cpu_ms is only supported on a paid plan private-key", "CPU limit may require"),
+            ("Queues permission denied private-key", "Queues permission may be missing"),
+            ("private-key unknown [code: 98765]", "no recognized safe error category"),
+        ]:
+            with self.subTest(expected=expected):
+                summary = deploy.provider_summary(raw)
+                self.assertIn(expected, summary)
+                self.assertNotIn("private-", summary)
+                self.assertNotIn("98765", summary)
+
+    def test_api_provider_failure_stops_gateway_and_cleans_secret_file(self):
+        paths = []
+        def observe(argv, **kwargs):
+            if "--secrets-file" in argv:
+                paths.append(Path(argv[argv.index("--secrets-file") + 1]))
+                self.assertEqual(paths[-1].stat().st_mode & 0o777, 0o600)
+                return subprocess.CompletedProcess(argv, 1, stdout="private-secret [code: 10000]")
+            return subprocess.CompletedProcess(argv, 0, stdout="private-dryrun-output")
+        with patch.object(deploy, "run_gate"), patch.object(deploy.subprocess, "run", side_effect=observe) as run:
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(deploy.WranglerFailure) as error:
+                deploy.deploy(fixture())
+        self.assertIn("authorization rejected", str(error.exception))
+        self.assertNotIn("private-secret", str(error.exception))
+        self.assertEqual(len(run.call_args_list), 3)
+        self.assertEqual(len(paths), 1)
+        self.assertFalse(paths[0].exists())
+        kwargs = run.call_args.kwargs
+        self.assertFalse(kwargs["check"])
+        self.assertEqual(kwargs["stdout"], subprocess.PIPE)
+        self.assertEqual(kwargs["stderr"], subprocess.STDOUT)
+        self.assertEqual(kwargs["env"]["WRANGLER_WRITE_LOGS"], "false")
+
+    def test_wrangler_timeout_and_missing_client_hide_raw_details(self):
+        for failure in [subprocess.TimeoutExpired(["private-command"], 300, output="private-output"), FileNotFoundError("private-path")]:
+            with patch.object(deploy.subprocess, "run", side_effect=failure):
+                with self.assertRaises(deploy.WranglerFailure) as error:
+                    deploy.run_wrangler([], cwd=ROOT, env={}, timeout=300)
+                self.assertNotIn("private-", str(error.exception))
+
+    def test_wrangler_main_preserves_partial_mutation_warning(self):
+        with patch.object(deploy, "deploy", side_effect=deploy.WranglerFailure("Cloudflare authorization rejected")):
+            with self.assertRaises(SystemExit) as error:
+                deploy.main()
+        self.assertIn("authorization rejected", str(error.exception))
+        self.assertIn("resources may already be updated", str(error.exception))
+
     def test_deploy_does_not_mutate_cloudflare_if_preflight_fails(self):
         with patch.object(deploy, "run_gate", side_effect=RuntimeError("db unavailable")), patch.object(deploy.subprocess, "run") as run:
             with self.assertRaises(RuntimeError):

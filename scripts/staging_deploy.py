@@ -7,6 +7,7 @@ No raw Wrangler/provider diagnostics or secret files become artifacts.
 """
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,6 +19,51 @@ from staging_migrate import APP_CHECK, ROLE_CHECK, GateFailure, run_gate
 
 class DeployValidation(ValueError):
     """Only fixed reviewed messages, never secret values or parser errors."""
+
+
+# Only reviewed static output is emitted. Never forward provider text, URLs,
+# snippets or arbitrary numeric strings (which might themselves be secrets).
+PROVIDER_CODES = {
+    "10000": "Cloudflare authorization rejected; verify token scope and account",
+    "10021": "Cloudflare Worker validation rejected; inspect bindings and account capabilities",
+}
+PROVIDER_HINTS = (
+    (("cpu_ms", "paid"), "CPU limit may require a paid Workers plan; review account plan and configured limits"),
+    (("cpu", "free plan"), "CPU limit may require a paid Workers plan; review account plan and configured limits"),
+    (("queues", "permission"), "Queues permission may be missing; review account-scoped Queues access"),
+    (("workers ai", "permission"), "Workers AI permission may be missing; review account-scoped AI access"),
+    (("workflow", "permission"), "Workflow permission may be missing; review Workers Scripts access"),
+    (("authentication error",), "Cloudflare authentication rejected; review token validity and account scope"),
+    (("not authorized",), "Cloudflare authorization rejected; review token permissions and account scope"),
+)
+
+
+class WranglerFailure(RuntimeError):
+    """Only a fixed safe summary, not raw subprocess output."""
+
+
+def provider_summary(output):
+    # Treat all tool output as untrusted. Only exact Wrangler code markers and
+    # allowlisted phrase combinations select fixed messages, not quoted text.
+    codes = set(re.findall(r"\[code: (\d{4,6})\]", output))
+    messages = [message for code, message in PROVIDER_CODES.items() if code in codes]
+    lower = output.lower()
+    messages += [message for phrases, message in PROVIDER_HINTS if all(p in lower for p in phrases)]
+    return "; ".join(messages) or "Wrangler rejected the command; no recognized safe error category"
+
+
+def run_wrangler(command, *, cwd, env, timeout):
+    # Output is transient in memory only, never printed, persisted or uploaded.
+    try:
+        result = subprocess.run(command, cwd=cwd, env=env, check=False,
+                                timeout=timeout, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, errors="replace")
+    except subprocess.TimeoutExpired:
+        raise WranglerFailure("Wrangler timed out; inspect the last START stage") from None
+    except FileNotFoundError:
+        raise WranglerFailure("pnpm/Wrangler executable unavailable") from None
+    if result.returncode:
+        raise WranglerFailure(provider_summary(result.stdout or ""))
 
 
 def secrets(env):
@@ -98,18 +144,16 @@ def deploy(env):
             base = ["pnpm", "exec", "wrangler", "deploy", "--config", path.name, "--no-upload-source-maps"]
             for command, label in [(base + ["--dry-run", "--outdir", str(private / name)], "bundle dry run")]:
                 print(f"START: staging {name} {label} (no deployment)", flush=True)
-                subprocess.run(command, cwd=cwd, env=child, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, check=True, timeout=180)
+                run_wrangler(command, cwd=cwd, env=child, timeout=180)
                 print(f"PASS: staging {name} {label}", flush=True)
         for name in ("api", "gateway"):
             path = private / f"{name}-secrets.json"
             path.touch(mode=0o600)
             path.write_text(json.dumps(values[name]))
             print(f"START: staging {name} deployment (Cloudflare mutation may begin)", flush=True)
-            subprocess.run(["pnpm", "exec", "wrangler", "deploy", "--config", "wrangler.staging.generated.json",
+            run_wrangler(["pnpm", "exec", "wrangler", "deploy", "--config", "wrangler.staging.generated.json",
                             "--secrets-file", str(path), "--no-upload-source-maps"],
-                           cwd=ROOT / "apps" / name, env=child, check=True, timeout=300,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                           cwd=ROOT / "apps" / name, env=child, timeout=300)
             path.unlink()
             print(f"PASS: deployed staging {name} with version-bound secrets", flush=True)
     print("Deployment commands passed. Verify gateway health, authenticated API/Neon and ingestion separately; not Phase-3 acceptance.")
@@ -124,6 +168,10 @@ def main():
     except GateFailure as error:
         raise SystemExit("FAIL: database preflight: " + str(error)
                          + ". No Cloudflare deployment was attempted.") from None
+    except WranglerFailure as error:
+        raise SystemExit("FAIL: " + str(error) + ". Raw provider diagnostics withheld. "
+                         "If a deployment START was logged, Cloudflare resources may already be updated; "
+                         "inspect status before retry. No automatic rollback.") from None
     except Exception:
         raise SystemExit("FAIL: staging deployment stopped; raw diagnostics withheld. Private API may already be updated; inspect deployment status before retry. No automatic rollback or acceptance claimed.") from None
 
