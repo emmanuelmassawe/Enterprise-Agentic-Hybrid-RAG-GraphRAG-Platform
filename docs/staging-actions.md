@@ -304,3 +304,22 @@ Ikiwa run ipo lakini bado inaendelea, subiri. Ikiwa haipo kwenye Actions list,
 check workflow enabled/Actions permissions na approval ya GitHub inayohitajika.
 Hakuna staging Secret inayohitajika kubadilishwa kwa missing-CI failure. Gate
 haianzishe CI/deployment yenyewe wala kuendesha polling/retry ili kulazimisha pass.
+
+### CI gate CLI compatibility na diagnostics
+
+Gate ya awali ilitegemea `gh api --slurp`, ambayo haipo kwenye gh 2.23.0 na
+versions nyingine za zamani. CLI ikikataa flag, ujumbe generic uliifanya ionekane
+kama missing/failed CI. Gate sasa hutumia `gh api --paginate` bila `--slurp`,
+kisha standard-library JSON decoder inasoma successive JSON page objects.
+Response yote inakaguliwa kabla ya success; malformed/trailing data hufail closed.
+
+Log inaonyesha `CHECK: full ci.yml for main commit <SHA>` na fixed category moja:
+context invalid, CLI/API inaccessible, timeout, malformed response, no qualifying
+run, CI pending, au CI unsuccessful. Hakuna raw CLI stderr/response/token
+inayochapishwa. CLI error si uthibitisho wa missing CI. Kwa missing run, anza
+full CI kwenye main; kwa CLI/API error, kagua gh availability/permissions/network.
+Usibadili DB/Cloudflare secrets kwa CI gate error.
+
+Compatibility fix haibuni successful CI: commit bado lazima iwe na completed
+successful `ci.yml`, source repository hii, branch main na push/manual event.
+Ukitumia old-commit staging rerun, code/gate ya zamani bado ndiyo itaendeshwa.
