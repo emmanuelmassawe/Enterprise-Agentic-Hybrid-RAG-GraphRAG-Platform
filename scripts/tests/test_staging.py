@@ -217,6 +217,50 @@ class StagingConfigSafety(unittest.TestCase):
         self.assertEqual(len(run.call_args_list), 2)
         self.assertIn("earlier gates may have committed changes", str(error.exception))
 
+    def test_deploy_validation_errors_are_specific_without_secret_values(self):
+        env = fixture()
+        url = env["STAGING_DATABASE_URL"]
+        cases = [
+            ("GATEWAY_SIGNING_SECRET", "private-short", "GATEWAY_SIGNING_SECRET must have at least 32"),
+            ("STAGING_DATABASE_URL", "", "STAGING_DATABASE_URL is missing"),
+            ("STAGING_DATABASE_URL", "psql '" + url + "'", "URI only"),
+            ("STAGING_DATABASE_URL", url.replace("app_user", "neondb_owner"), "username must be app_user"),
+            ("STAGING_DATABASE_URL", url.replace("ep-staging.", "ep-other."), "direct STAGING_NEON_HOST"),
+            ("STAGING_DATABASE_URL", url.replace("/neondb?", "/other?"), "database must match"),
+            ("STAGING_DATABASE_URL", url.replace("require", "disable"), "requires sslmode"),
+            ("STAGING_DATABASE_URL", url + "&options=private-option", "query allows only"),
+            ("STAGING_DATABASE_URL", url + "&channel_binding=", "query allows only"),
+            ("STAGING_DATABASE_URL", url.replace("/neondb?", ":bad/neondb?"), "invalid URI"),
+            ("STAGING_DATABASE_URL", url.replace(env["STAGING_APP_DB_PASSWORD"], "private-short"), "app password of at least 32"),
+            ("CLOUDFLARE_API_TOKEN", "", "CLOUDFLARE_API_TOKEN is missing"),
+            ("R2_SECRET_ACCESS_KEY", "", "R2_SECRET_ACCESS_KEY is missing"),
+            ("STAGING_LLM_TIER", "invalid", "staging config invalid"),
+        ]
+        for key, value, expected in cases:
+            with self.subTest(key=key, expected=expected), patch.dict(os.environ, {**env, key: value}, clear=True), patch.object(deploy, "run_gate") as gate, patch.object(deploy.subprocess, "run") as run:
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as error:
+                    deploy.main()
+                gate.assert_not_called()
+                run.assert_not_called()
+                self.assertIn(expected, str(error.exception))
+                self.assertIn("No database commands or Cloudflare deployments were run", str(error.exception))
+                combined = output.getvalue() + str(error.exception)
+                for secret in (url, "private-short", "private-option", env["GATEWAY_SIGNING_SECRET"], env["CLOUDFLARE_API_TOKEN"]):
+                    self.assertNotIn(secret, combined)
+
+    def test_deploy_main_distinguishes_preflight_from_possible_partial_deploy(self):
+        for failure, expected in [
+            (migrate.GateFailure("database connection failed"), "No Cloudflare deployment was attempted"),
+            (subprocess.CalledProcessError(1, ["private-command"], stderr="private-output"), "Private API may already be updated"),
+        ]:
+            with self.subTest(expected=expected), patch.object(deploy, "deploy", side_effect=failure):
+                with self.assertRaises(SystemExit) as error:
+                    deploy.main()
+                self.assertIn(expected, str(error.exception))
+                self.assertNotIn("private-command", str(error.exception))
+                self.assertNotIn("private-output", str(error.exception))
+
     def test_deploy_secrets_are_version_bound_private_and_removed(self):
         seen = []
         with patch.object(deploy, "run_gate"), patch.object(deploy.subprocess, "run") as run:
