@@ -161,6 +161,15 @@ BEGIN
   IF n = 0 THEN
     RAISE EXCEPTION 'SCHEMA CONTRACT: no HNSW index on chunks.embedding';
   END IF;
+  -- Reloptions alone are not graph evidence; migration 0006 rebuilds whenever
+  -- it changes them, and the independent-build ANN gate measures the result.
+  SELECT count(*) INTO n FROM pg_class c
+    JOIN pg_namespace ns ON ns.oid = c.relnamespace
+   WHERE ns.nspname = 'public' AND c.relname = 'chunks_embedding_hnsw'
+     AND c.reloptions @> ARRAY['m=64', 'ef_construction=256'];
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'SCHEMA CONTRACT: chunks HNSW needs m=64, ef_construction=256 (migration 0006)';
+  END IF;
   SELECT count(*) INTO n FROM pg_indexes
    WHERE tablename = 'chunks' AND indexdef ILIKE '%gin (tsv)%';
   IF n = 0 THEN

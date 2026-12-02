@@ -17,6 +17,9 @@
 -- all STRICTLY NEARER to the query than any of tenant C's 200, so an unaided
 -- scan hands the executor 40 rows the tenant filter rejects. Assertions:
 --
+-- Migration 0006 pins the production graph to m=64, ef_construction=256.
+-- Iterative scans alone do not guarantee connectivity (ADR-0019).
+--
 --   * the ANN plan really uses `chunks_embedding_hnsw` — otherwise the numbers
 --     are an exact scan in disguise and prove nothing. This is not a theoretical
 --     worry: the first two CI runs of this file both measured a Sort, once
