@@ -34,7 +34,7 @@ Cloudflare AI Gateway ─▶ Workers AI / Gemini      Neon Postgres (pgvector+ts
 | --- | --- |
 | `apps/gateway` | Public Cloudflare Worker (Hono): auth, rate limit, plan, kill switch |
 | `apps/api` | Private Worker: business logic, Zod, tenant context |
-| `apps/web` | Vercel console (Phase 0 stub; full console in Phase 4) |
+| `apps/web` | Staging Clerk login/smoke-test page; full console in Phase 4 |
 | `services/ingest-graph` | Python: `graph-api` + `ingest-worker` (FastAPI, uv-ready) |
 | `packages/contracts` | Zod schemas → generated OpenAPI (ADR-0003) |
 | `packages/config` | Typed env + policy loader/validator |
@@ -55,7 +55,7 @@ make build          # turbo build
 make test           # vitest everywhere + pytest for the Python service
 make ci             # full local gate (mirrors .github/workflows/ci.yml)
 make dev            # wrangler dev for gateway+api
-make dev-web        # vite console stub
+make dev-web        # Vite staging smoke-test UI (public config required)
 make oracle-up      # docker compose stack (needs Docker)
 ```
 
@@ -75,6 +75,9 @@ governance — each gated on its acceptance criteria plus green CI.
 - [Staging Actions runbook (Kiswahili)](docs/staging-actions.md): exact Variables/
   Secrets, safe app_user migrations and API→gateway deployment. Staging templates
   require your resource IDs; eval workflows do not deploy the app.
+- [Staging login and browser smoke tests (Kiswahili)](docs/staging-web-smoke.md):
+  Clerk public key/session claims, static web hosting, exact CORS origin and
+  manual authenticated ping/DB warmup; no model calls or tokens displayed.
 - [Phase-3 acceptance setup](evals/staging/README.md): run only after deployment,
   identity provisioning and synthetic corpus seeding.
 

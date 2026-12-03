@@ -323,3 +323,11 @@ Usibadili DB/Cloudflare secrets kwa CI gate error.
 Compatibility fix haibuni successful CI: commit bado lazima iwe na completed
 successful `ci.yml`, source repository hii, branch main na push/manual event.
 Ukitumia old-commit staging rerun, code/gate ya zamani bado ndiyo itaendeshwa.
+
+### Frontend Clerk login kwa smoke tests
+
+`apps/web` ina staging-only login na buttons za health, authenticated ping na
+manual POST warmup. Fuata [browser smoke runbook](staging-web-smoke.md) kwa public
+frontend vars, static deploy, exact CORS origin na server-controlled session
+claims. Backend secrets hazihamishiwi frontend. Hakuna automatic model calls,
+user/tenant provisioning au live deployment kwa kuongeza page hii.
