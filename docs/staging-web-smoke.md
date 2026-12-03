@@ -46,7 +46,9 @@ Repo tayari ina `apps/web/vercel.json`; hii runbook hutumia static Vercel projec
 
 CSP sasa inaruhusu exact staging gateway na exact Clerk dev Frontend API host
 kwa connect/scripts, Clerk image host, na `challenges.cloudflare.com` kwa Clerk
-bot challenge scripts/frame. Hakuna wildcard, unsafe-eval, frame embedding ya
+bot challenge scripts/frame. `cdn.protect.clerk.com` inaruhusiwa kwa Clerk Protect
+bootstrap scripts, na `worker-src 'self' blob:` inaruhusu Clerk background workers
+bila kuongeza blob kwenye script-src. Hakuna wildcard, unsafe-eval, frame embedding ya
 console, backend proxy au production API destination. Inline styles zinahitajika
 kwa hosted Clerk UI. Existing `api.example.com` placeholders zimeondolewa hapa.
 Ikiwa Clerk flow nyingine inahitaji origin mpya, review specific origin na tests;
@@ -161,3 +163,26 @@ Frontend rebuild haihitajiki kwa gateway fix hii. Kisha sign out/sign in, jaribu
 ping na share fixed result message. Ikiwa sasa ni HTTP401, kagua admin-controlled
 tenant claim kwenye session (sehemu4) badala ya kubadili DB credentials. Ikiwa
 bado generic, kagua origin/CSP/network bila kupaste tokens au HAR.
+
+### Clerk CSP violations na HTTP401 ni signals mbili tofauti
+
+Browser reports zimeonyesha blob Worker blocked kwa sababu worker-src haikuwepo
+(fallback script-src), na bootstrap script ya `cdn.protect.clerk.com` blocked.
+Frontend CSP fix inaongeza worker-src self/blob na exact Protect CDN kwenye
+script-src tu; connect-src, frame-src na existing gateway/auth allowlists
+hazijapanuliwa. CSP haizimwi na hakuna unsafe-eval au script unsafe-inline.
+Blob workers ni capability inayoruhusiwa kwa SDK; si general script-source
+allowance. Ikiwa SDK baadaye inahitaji origin nyingine, review violation halisi;
+usiweke wildcard au kunakili dynamic instance/session URLs kwenye config.
+
+Hii inahitaji **frontend Vercel redeployment ya main mpya**, si Workers redeploy
+au DB migration. Baada ya frontend build deploy, hard-refresh, sign out/sign in,
+na check kwamba response CSP ina directives mpya. Browser mock/static tests
+haziwezi kuthibitisha SDK/live CSP resources zote; live flow bado ijaribiwe.
+
+HTTP401 kutoka `/v1/ping` inathibitisha request imefika gateway na kukataliwa,
+si kwamba database imeharibika. CSP fix haihakikishi token/tenant claim success.
+Kagua session claim `tenant_id` yenye UUID halisi kutoka admin-controlled metadata
+(sehemu4); app hutumia default `getToken()` session, si named JWT template.
+Pia issuer/JWKS na public key lazima ziwe dev app hiyo hiyo. Baada ya claim change
+sign out/sign in. Usishare JWT au private metadata/credentials katika issue/chat.
