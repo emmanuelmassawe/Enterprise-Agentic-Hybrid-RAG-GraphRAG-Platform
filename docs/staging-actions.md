@@ -331,3 +331,30 @@ manual POST warmup. Fuata [browser smoke runbook](staging-web-smoke.md) kwa publ
 frontend vars, static deploy, exact CORS origin na server-controlled session
 claims. Backend secrets hazihamishiwi frontend. Hakuna automatic model calls,
 user/tenant provisioning au live deployment kwa kuongeza page hii.
+
+### App password validation: exact failure rule
+
+Ujumbe wa zamani uliunganisha password length, NUL/CR/LF na owner-password equality
+katika line moja. Diagnostics mpya zinatenganisha missing/empty, control characters,
+forbidden CI placeholder, fewer than 32 characters, na equal-to-decoded-owner
+password. Fixed rule pekee inaonyeshwa, si password, length halisi, hash au URI.
+Checks hazibadilishi/trim/encode password na haziwasiliani na database.
+
+Ikiwa validation ilipita kabla, kisha owner URL ikasasishwa na password validation
+ikafeli, usihitimishe kuwa Neon haipatikani: sasa kuna input-rule failure kabla ya
+connection. Inaweza kuwa secret imebadilika, owner password equality au run tofauti;
+ujumbe mpya ndio utatenganisha rule. Usi-update secrets nyingi kwa kubahatisha.
+
+- Missing: weka `STAGING_APP_DB_PASSWORD` kwenye **staging-evals Environment
+  secrets**. Environment secret yenye jina sawa hushinda Repository secret.
+- Control character: re-copy raw app password bila Enter/newline. Usichapishe
+  value katika logs ili kuona newline.
+- Too short/placeholder: tengeneza app password mpya ya random >=32 characters.
+- Same as owner: tumia app password tofauti; usireset owner ili kupita equality.
+
+Hifadhi app password halisi bila percent-encoding kwenye Secret hiyo. Kwenye
+`STAGING_DATABASE_URL` password part peke yake ndiyo ina percent-encoding.
+Migration ikipita na app password imebadilishwa, sasisha app URL kwa password mpya
+kabla ya deploy. Secret edit haibadilishi database password yenyewe: migration
+finalization ndiyo inayoweka password. Diagnostic fix itumike baada ya review/merge,
+green main CI na **Run workflow mpya**; old-run rerun inaendelea kutumia code ya zamani.

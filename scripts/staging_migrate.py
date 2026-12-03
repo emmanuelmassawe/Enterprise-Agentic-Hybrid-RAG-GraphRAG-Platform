@@ -26,7 +26,11 @@ VALIDATION_ERRORS = {
     "owner_port": "owner URI port must be 5432 or omitted",
     "owner_options": "owner URI query allows only sslmode and channel_binding, without empty values",
     "owner_tls": "owner URI requires sslmode=require or verify-full, and channel_binding=require if supplied",
-    "app_password": "STAGING_APP_DB_PASSWORD must have at least 32 characters, no NUL/CR/LF, and differ from the owner password",
+    "app_password_missing": "STAGING_APP_DB_PASSWORD is missing or empty; set it in staging-evals Environment secrets",
+    "app_password_control": "STAGING_APP_DB_PASSWORD contains NUL, CR or LF; remove copied line breaks and save the original raw password",
+    "app_password_placeholder": "STAGING_APP_DB_PASSWORD is the forbidden CI placeholder; use a password-manager generated application password",
+    "app_password_short": "STAGING_APP_DB_PASSWORD has fewer than 32 characters; use an application password of at least 32 characters",
+    "app_password_owner": "STAGING_APP_DB_PASSWORD matches the decoded owner password; application and owner passwords must be different",
 }
 
 
@@ -78,10 +82,16 @@ def connection(env, *, application=False):
             or ("channel_binding" in q and q["channel_binding"] != ["require"])):
         raise ValidationFailure("owner_tls")
     password = env.get("STAGING_APP_DB_PASSWORD", "")
-    if (len(password) < 32 or password == unquote(url.password)
-            or any(c in password for c in ("\x00", "\r", "\n"))
-            or password == "change-me-in-ci-only"):
-        raise ValidationFailure("app_password")
+    if not password:
+        raise ValidationFailure("app_password_missing")
+    if any(c in password for c in ("\x00", "\r", "\n")):
+        raise ValidationFailure("app_password_control")
+    if password == "change-me-in-ci-only":
+        raise ValidationFailure("app_password_placeholder")
+    if len(password) < 32:
+        raise ValidationFailure("app_password_short")
+    if password == unquote(url.password):
+        raise ValidationFailure("app_password_owner")
     return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PGHOST": host,
             "PGPORT": "5432", "PGDATABASE": unquote(url.path[1:]),
             "PGUSER": "app_user" if application else unquote(url.username),

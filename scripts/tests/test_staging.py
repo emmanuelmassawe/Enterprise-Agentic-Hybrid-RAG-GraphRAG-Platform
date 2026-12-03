@@ -186,8 +186,8 @@ class StagingConfigSafety(unittest.TestCase):
             ("STAGING_DATABASE_OWNER_URL", owner + "&options=private-value", "owner_options"),
             ("STAGING_DATABASE_OWNER_URL", owner + "&channel_binding=", "owner_options"),
             ("STAGING_DATABASE_OWNER_URL", owner + "&sslmode=require", "owner_tls"),
-            ("STAGING_APP_DB_PASSWORD", "private-short-password", "app_password"),
-            ("STAGING_APP_DB_PASSWORD", "synthetic-owner", "app_password"),
+            ("STAGING_APP_DB_PASSWORD", "private-short-password", "app_password_short"),
+            ("STAGING_APP_DB_PASSWORD", "synthetic-owner", "app_password_short"),
             ("STAGING_NEON_HOST", "https://ep-staging.us-east-2.aws.neon.tech", "host"),
             ("STAGING_NEON_DATABASE", "", "database"),
         ]
@@ -201,6 +201,52 @@ class StagingConfigSafety(unittest.TestCase):
                 self.assertIn("No database commands were run", message)
                 for secret in (owner, "synthetic-owner", "private-short-password", "private-value", env["STAGING_APP_DB_PASSWORD"]):
                     self.assertNotIn(secret, message)
+
+    def test_application_password_reports_exact_rule_without_db_or_secret_echo(self):
+        from urllib.parse import quote
+        env = fixture()
+        long_owner = "synthetic-owner-password-with-special-#-characters-123456789"
+        env["STAGING_DATABASE_OWNER_URL"] = env["STAGING_DATABASE_OWNER_URL"].replace(
+            "synthetic-owner", quote(long_owner, safe=""))
+        cases = [
+            (None, "app_password_missing"), ("", "app_password_missing"),
+            ("private-short", "app_password_short"),
+            ("x" * 31, "app_password_short"),
+            ("private-long-password-with-CR-123456789\r", "app_password_control"),
+            ("private-long-password-with-LF-123456789\n", "app_password_control"),
+            ("private-long-password-with-NUL-123456789\x00", "app_password_control"),
+            ("short\n", "app_password_control"),
+            ("change-me-in-ci-only", "app_password_placeholder"),
+            (long_owner, "app_password_owner"),
+        ]
+        for password, code in cases:
+            values = {**env, "STAGING_APP_DB_PASSWORD": password}
+            if password is None:
+                del values["STAGING_APP_DB_PASSWORD"]
+            with self.subTest(code=code):
+                # os.environ cannot hold NUL; test that input directly first.
+                with self.assertRaises(migrate.ValidationFailure) as error:
+                    migrate.connection(values)
+                self.assertEqual(error.exception.code, code)
+                self.assertNotIn(long_owner, str(error.exception))
+                if password and "\x00" in password:
+                    continue
+                with patch.dict(os.environ, values, clear=True), patch.object(migrate, "run_gate") as run:
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as failure:
+                        migrate.main()
+                    run.assert_not_called()
+                    self.assertIn(migrate.VALIDATION_ERRORS[code], str(failure.exception))
+                    self.assertIn("No database commands were run", str(failure.exception))
+                    combined = output.getvalue() + str(failure.exception)
+                    self.assertNotIn(long_owner, combined)
+                    self.assertNotIn(env["STAGING_DATABASE_OWNER_URL"], combined)
+                    self.assertNotIn("private-", combined)
+
+    def test_valid_application_password_is_not_trimmed_or_encoded_by_validator(self):
+        for password in ("x" * 32, "synthetic special # percent % spaces " * 2):
+            env = {**fixture(), "STAGING_APP_DB_PASSWORD": password}
+            self.assertEqual(migrate.connection(env, application=True)["PGPASSWORD"], password)
 
     def test_gate_diagnostics_use_only_fixed_psql_exit_categories(self):
         for code, expected in [(1, "psql execution failed"), (2, "database connection failed"), (3, "database SQL gate failed")]:
