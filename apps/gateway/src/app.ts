@@ -86,7 +86,6 @@ function corsHeaders(origin: string): Record<string, string> {
     "Access-Control-Expose-Headers":
       "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Request-Id, X-Run-Id, Idempotency-Replayed",
     "Access-Control-Max-Age": "600",
-    Vary: "Origin",
   };
 }
 
@@ -126,6 +125,36 @@ export function createGatewayApp(
   const allowedOrigins = parseOrigins(deps.env.CORS_ALLOWED_ORIGINS);
   const isProd = deps.env.ENVIRONMENT === "prod";
 
+  // Outermost response policy must also wrap early auth/limit rejections.
+  // Without this, an allowed browser sees fetch/TypeError instead of HTTP 401.
+  // Never trust upstream CORS headers: the gateway owns the origin allowlist.
+  app.use("*", async (c, next) => {
+    await next();
+    const corsNames: string[] = [];
+    c.res.headers.forEach((_value, name) => {
+      if (name.toLowerCase().startsWith("access-control-"))
+        corsNames.push(name);
+    });
+    for (const name of corsNames) c.header(name, undefined);
+    const origin = c.req.raw.headers.get("origin");
+    if (
+      originAllowed(origin, allowedOrigins, deps.env.CORS_PREVIEW_ORIGIN_REGEX)
+    ) {
+      for (const [key, value] of Object.entries(corsHeaders(origin!)))
+        c.header(key, value);
+    }
+    // Vary even on denied/no-Origin responses; do not replace upstream Vary.
+    const vary = (c.res.headers.get("vary") ?? "")
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean);
+    if (!vary.some((v) => v === "*" || v.toLowerCase() === "origin"))
+      vary.push("Origin");
+    c.header("Vary", vary.join(", "));
+    for (const [key, value] of Object.entries(securityHeaders(c.req.raw)))
+      c.header(key, value);
+  });
+
   app.use("*", async (c, next) => {
     const started = Date.now();
     const req = c.req.raw;
@@ -144,22 +173,7 @@ export function createGatewayApp(
     }
 
     // CORS preflight answered BEFORE auth/rate limits (§4.7).
-    const origin = req.headers.get("origin");
-    if (req.method === "OPTIONS") {
-      if (
-        originAllowed(
-          origin,
-          allowedOrigins,
-          deps.env.CORS_PREVIEW_ORIGIN_REGEX,
-        )
-      ) {
-        for (const [k, v] of Object.entries(corsHeaders(origin!)))
-          c.header(k, v);
-        return c.body(null, 204);
-      }
-      // Disallowed origin: no CORS headers (spec acceptance criterion).
-      return c.body(null, 204);
-    }
+    if (req.method === "OPTIONS") return c.body(null, 204);
 
     // Body size cap (never buffer uploads in a Worker, §3.6).
     const contentLength = req.headers.get("content-length");
@@ -247,13 +261,7 @@ export function createGatewayApp(
 
     await next();
 
-    // 8. Response headers: CORS (exact-match only), security, rate limits.
-    if (
-      originAllowed(origin, allowedOrigins, deps.env.CORS_PREVIEW_ORIGIN_REGEX)
-    ) {
-      for (const [k, v] of Object.entries(corsHeaders(origin!))) c.header(k, v);
-    }
-    for (const [k, v] of Object.entries(securityHeaders(req))) c.header(k, v);
+    // Success-path rate-limit hints; outer policy also covers early responses.
     c.header("RateLimit-Limit", "100");
     c.header("RateLimit-Remaining", "99");
 
