@@ -10,6 +10,8 @@ import {
   neverDisabled,
   staticPlanResolver,
   type KillSwitch,
+  type BudgetChecker,
+  type RateLimiter,
 } from "./ports.js";
 
 const plans: PlansPolicy = {
@@ -29,7 +31,11 @@ const plans: PlansPolicy = {
   ],
 };
 
-function setup(overrides: Partial<GatewayEnv> = {}, killSwitch?: KillSwitch) {
+function setup(
+  overrides: Partial<GatewayEnv> = {},
+  killSwitch?: KillSwitch,
+  policies: { budget?: BudgetChecker; rateLimiter?: RateLimiter } = {},
+) {
   const forwarded: Request[] = [];
   const env: GatewayEnv = {
     ENVIRONMENT: "dev",
@@ -49,8 +55,8 @@ function setup(overrides: Partial<GatewayEnv> = {}, killSwitch?: KillSwitch) {
     env,
     auth: new DevAuthProvider(),
     plans,
-    rateLimiter: new InMemoryRateLimiter(1000, 1000),
-    budget: allowAllBudget(),
+    rateLimiter: policies.rateLimiter ?? new InMemoryRateLimiter(1000, 1000),
+    budget: policies.budget ?? allowAllBudget(),
     killSwitch: killSwitch ?? neverDisabled(),
     planResolver: staticPlanResolver(plans),
     logger: createLogger({}, () => {}),
@@ -142,6 +148,177 @@ describe("gateway", () => {
       .toLowerCase();
     expect(exposed).toContain("x-run-id");
     expect(exposed).toContain("idempotency-replayed");
+  });
+
+  it.each([undefined, "Bearer invalid-session-token"])(
+    "returns readable 401 to allowed origin without forwarding: %s",
+    async (authorization) => {
+      const { app, forwarded } = setup();
+      const res = await app.request("https://gateway/v1/ping", {
+        headers: {
+          origin: "https://app.example.com",
+          ...(authorization ? { authorization } : {}),
+        },
+      });
+      expect(res.status).toBe(401);
+      expect(res.headers.get("access-control-allow-origin")).toBe(
+        "https://app.example.com",
+      );
+      expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("strict-transport-security")).toContain(
+        "max-age=",
+      );
+      expect(((await res.json()) as { detail: string }).detail).not.toContain(
+        "invalid-session-token",
+      );
+      expect(forwarded).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    "https://evil.example.com",
+    "https://app.example.com.evil.invalid",
+    "null",
+  ])("does not grant CORS on auth failure to %s", async (origin) => {
+    const { app, forwarded } = setup();
+    const res = await app.request("https://gateway/v1/ping", {
+      headers: { origin },
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    expect(res.headers.get("vary")).toContain("Origin");
+    expect(forwarded).toHaveLength(0);
+  });
+
+  it("adds CORS on early body/content-type/HTTPS validation failures", async () => {
+    const { app, forwarded } = setup();
+    for (const headers of [
+      { "content-length": "2000000", "content-type": "application/json" },
+      { "content-type": "text/plain" },
+    ] as Record<string, string>[]) {
+      const res = await app.request("https://gateway/v1/warmup", {
+        method: "POST",
+        body: "{}",
+        headers: {
+          ...headers,
+          origin: "https://app.example.com",
+          authorization: `Bearer ${token}`,
+        },
+      });
+      expect(res.status).toBe(400);
+      expect(res.headers.get("access-control-allow-origin")).toBe(
+        "https://app.example.com",
+      );
+    }
+    const prod = setup({ ENVIRONMENT: "prod" });
+    const res = await prod.app.request("http://gateway/v1/ping", {
+      headers: { origin: "https://app.example.com" },
+    });
+    expect(res.status).toBe(400);
+    expect(res.headers.get("access-control-allow-origin")).toBe(
+      "https://app.example.com",
+    );
+    expect(forwarded).toHaveLength(0);
+  });
+
+  it("retains retry headers on early rate rejection with CORS", async () => {
+    const { app, forwarded } = setup({}, undefined, {
+      rateLimiter: {
+        async check() {
+          return { allowed: false, retryAfterS: 17 };
+        },
+      },
+    });
+    const res = await app.request("https://gateway/v1/ping", {
+      headers: {
+        origin: "https://app.example.com",
+        authorization: `Bearer ${token}`,
+      },
+    });
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("17");
+    expect(res.headers.get("ratelimit-remaining")).toBe("0");
+    expect(res.headers.get("access-control-allow-origin")).toBe(
+      "https://app.example.com",
+    );
+    expect(forwarded).toHaveLength(0);
+  });
+
+  it("retains kill-switch and budget denials while making them readable", async () => {
+    const kill: KillSwitch = {
+      async isGloballyDisabled() {
+        return true;
+      },
+      async isTenantDisabled() {
+        return false;
+      },
+      async isFeatureDisabled() {
+        return false;
+      },
+    };
+    for (const [settings, status] of [
+      [setup({}, kill), 503],
+      [
+        setup({}, undefined, {
+          budget: {
+            async check() {
+              return { allowed: false };
+            },
+          },
+        }),
+        429,
+      ],
+    ] as const) {
+      const res = await settings.app.request("https://gateway/v1/ping", {
+        headers: {
+          origin: "https://app.example.com",
+          authorization: `Bearer ${token}`,
+        },
+      });
+      expect(res.status).toBe(status);
+      expect(res.headers.get("access-control-allow-origin")).toBe(
+        "https://app.example.com",
+      );
+      expect(settings.forwarded).toHaveLength(0);
+    }
+  });
+
+  it("owns CORS on upstream responses and preserves other Vary entries", async () => {
+    const { app } = setup({
+      API: {
+        async fetch() {
+          return new Response("upstream failure", {
+            status: 403,
+            headers: {
+              "Access-Control-Allow-Origin": "*",
+              "Access-Control-Allow-Credentials": "true",
+              Vary: "Accept-Encoding",
+              "Retry-After": "12",
+            },
+          });
+        },
+      },
+    });
+    for (const origin of [
+      "https://app.example.com",
+      "https://evil.example.com",
+      undefined,
+    ]) {
+      const res = await app.request("https://gateway/v1/ping", {
+        headers: {
+          ...(origin ? { origin } : {}),
+          authorization: `Bearer ${token}`,
+        },
+      });
+      expect(res.status).toBe(403);
+      expect(res.headers.get("access-control-allow-origin")).toBe(
+        origin === "https://app.example.com" ? origin : null,
+      );
+      expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+      expect(res.headers.get("vary")).toBe("Accept-Encoding, Origin");
+      expect(res.headers.get("retry-after")).toBe("12");
+    }
   });
 
   it("enforces the kill switch", async () => {

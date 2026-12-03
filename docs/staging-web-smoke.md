@@ -128,9 +128,13 @@ body/tenant context/raw transport exceptions hazionyeshwi. Fixed safe result
 messages tu. UI tests/mock sessions si uthibitisho wa live Clerk/CORS/CSP flow.
 
 401 inaweza kuwa missing/expired session, issuer au tenant claim; 403 access;
-429 rate limit. Gateway early rejection inaweza kukosa CORS headers, hivyo browser
-itaonyesha generic network/CORS failure badala ya 401. Usizime auth/RLS ili kupita.
-Angalia reviewed origin/claim settings; share fixed result message tu, si HAR/JWT.
+429 rate limit. Gateway sasa ina outer CORS/security response policy inayofunika
+pia early auth/limit rejections: allowed exact frontend origin inaweza kusoma
+HTTP 401/429 badala ya generic fetch failure. Disallowed origins hazipewi CORS
+headers, wala upstream hairuhusiwi kupanua allowlist. Generic network failure
+bado inaweza kuwa CSP, TLS, network, wrong origin, timeout au failure kabla ya
+Worker response. Usizime auth/RLS ili kupita. Angalia reviewed origin/claim
+settings; share fixed result message tu, si HAR/JWT.
 Usipaste passwords/Gemini/R2/signing secrets kwenye page.
 
 ## Scope na gharama
@@ -141,3 +145,19 @@ Hakuna telemetry SDK ya app iliyoongezwa; Clerk SDK inaweza kufanya own auth-rel
 network traffic. Hakuna live deployment au user provisioning inayofanywa kwa
 kuongeza files hizi. Operator huapprove frontend na gateway deployment. Hakuna
 billing change, paid model eval au production data iliyoidhinishwa.
+
+### Health PASS lakini authenticated checks zinaonyesha “Check unavailable”
+
+Old gateway code iliruka CORS/security response headers wakati auth, rate limiter,
+kill switch au budget middleware ilirudisha response mapema. Kwa hiyo CORS
+preflight na public health zingeweza kupita, lakini actual 401 ikafichwa na
+browser. Regression tests zinareproduce bug hiyo; fix ina outer response policy
+kwa all handled statuses na exact configured origins. Signature/issuer/tenant
+claim checks bado lazima zipite. Hii ni error visibility fix, si auth bypass.
+
+Baada ya review/merge na green main CI, endesha **Workers staging deploy mpya**
+kwenye main ili gateway ipate fix; hakuna DB migration/password reset inayohitajika.
+Frontend rebuild haihitajiki kwa gateway fix hii. Kisha sign out/sign in, jaribu
+ping na share fixed result message. Ikiwa sasa ni HTTP401, kagua admin-controlled
+tenant claim kwenye session (sehemu4) badala ya kubadili DB credentials. Ikiwa
+bado generic, kagua origin/CSP/network bila kupaste tokens au HAR.
