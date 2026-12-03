@@ -8,7 +8,9 @@ import { describe, expect, it } from "vitest";
  * origin, and the AuthProvider origins. No wildcard, no *.vercel.app.
  */
 const here = dirname(fileURLToPath(import.meta.url));
-const vercel = JSON.parse(readFileSync(resolve(here, "../vercel.json"), "utf8")) as {
+const vercel = JSON.parse(
+  readFileSync(resolve(here, "../vercel.json"), "utf8"),
+) as {
   headers: Array<{ headers: Array<{ key: string; value: string }> }>;
 };
 
@@ -22,7 +24,10 @@ function header(key: string): string {
 }
 
 function directive(csp: string, name: string): string[] {
-  const part = csp.split(";").map((s) => s.trim()).find((s) => s.startsWith(`${name} `));
+  const part = csp
+    .split(";")
+    .map((s) => s.trim())
+    .find((s) => s.startsWith(`${name} `));
   if (!part) return [];
   return part.split(/\s+/).slice(1);
 }
@@ -31,13 +36,30 @@ describe("vercel.json CSP", () => {
   it("locks down connect-src to self + API + auth origins", () => {
     const connect = directive(header("Content-Security-Policy"), "connect-src");
     expect(connect).toContain("'self'");
-    expect(connect).toContain("https://api.example.com");
+    expect(connect).toContain(
+      "https://platform-gateway-staging.emmanuellelo.workers.dev",
+    );
     expect(connect.some((o) => o.includes("clerk.accounts.dev"))).toBe(true);
     for (const origin of connect) {
       expect(origin).not.toBe("*");
-      expect(origin).not.toContain("*.vercel.app");
+      expect(origin).not.toContain("*");
       expect(origin === "'self'" || origin.startsWith("https://")).toBe(true);
     }
+  });
+
+  it("permits only reviewed Clerk scripts/frames and no response caching", () => {
+    const csp = header("Content-Security-Policy");
+    expect(directive(csp, "script-src")).toEqual([
+      "'self'",
+      "https://up-reptile-7618.clerk.accounts.dev",
+      "https://challenges.cloudflare.com",
+    ]);
+    expect(directive(csp, "frame-src")).toEqual([
+      "https://challenges.cloudflare.com",
+    ]);
+    expect(header("Cache-Control")).toBe("no-store");
+    expect(csp).not.toContain("unsafe-eval");
+    expect(csp).not.toContain("api.example.com");
   });
 
   it("disables objects, base, and framing", () => {

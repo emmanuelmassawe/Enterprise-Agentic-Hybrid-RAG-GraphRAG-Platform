@@ -1,0 +1,143 @@
+# Clerk login na browser smoke tests (staging tu)
+
+`apps/web` sasa ina login/check page ndogo; si full product console. Haifanyi
+model calls, uploads, conversations au auto warmups. Buttons ni manual. Haionyeshi
+JWT, user/tenant echo au raw error body. Token hupatikana kwa Clerk `getToken()`
+kila authenticated check; app haiiandiki kwenye logs/localStorage/sessionStorage.
+Clerk SDK yenyewe inasimamia session cookies/cache zake; hili si dai kwamba
+browser/SDK haihifadhi authentication state. Usishare browser HAR/network exports.
+
+## 1. Frontend public configuration
+
+Weka **build-time public environment variables** kwenye hosting project ya web:
+
+| Variable | Thamani |
+| --- | --- |
+| `VITE_API_BASE_URL` | `https://platform-gateway-staging.emmanuellelo.workers.dev` |
+| `VITE_CLERK_PUBLISHABLE_KEY` | `pk_test_…` kutoka Clerk dev app `up-reptile-7618.clerk.accounts.dev` |
+
+Clerk Dashboard → dev application hiyo → API keys → **Publishable key**.
+**Usitumie Secret key (`sk_…`)**. VITE values zinaingia kwenye public JS bundle.
+GitHub `staging-evals` Secrets haziendi frontend hosting automatically.
+Usi-copy Environment yote kutoka backend kwenda frontend.
+
+Page inafail closed ikiwa config haipo, gateway ni tofauti, key si `pk_test_`,
+au decoded Clerk host hailingani na app iliyopitiwa review. Hii ni staging-only
+console: kwa account/domain nyingine, badilisha `src/config.ts`, CSP na tests
+pamoja kupitia review; hakuna input field ya kupeleka token kwa arbitrary API.
+
+## 2. Deploy static web (dashboard, si local computer)
+
+Repo tayari ina `apps/web/vercel.json`; hii runbook hutumia static Vercel project:
+
+1. Review/merge changes na subiri green main CI.
+2. Hosting dashboard → import GitHub repository hii kama **frontend project**.
+   Chagua Root Directory **`apps/web`**, framework **Vite**. Hakikisha monorepo
+   build inaweza kusoma workspace files nje ya Root Directory ikiwa dashboard
+   ina option hiyo. Hakuna backend/server functions zinazohitajika.
+3. Build command: `pnpm --filter @platform/web run build`; output: **`dist`**;
+   install: pnpm/frozen lockfile ya repo (repo pins pnpm 10.0.0). Node **22**.
+4. Weka public vars za sehemu 1 kwa deployment environment unayotumia. Redeploy
+   frontend baada ya build-time var change; hakuna key inayoingizwa kupitia chat.
+5. Tumia stable **HTTPS frontend origin**, si preview inayobadilika kila commit.
+   `vercel.json` CSP/security headers lazima zitumike kwenye deployed responses.
+   Static hosting nyingine inahitaji headers zilezile kwa njia yake; Vite preview
+   peke yake hai-install Vercel response headers.
+
+CSP sasa inaruhusu exact staging gateway na exact Clerk dev Frontend API host
+kwa connect/scripts, Clerk image host, na `challenges.cloudflare.com` kwa Clerk
+bot challenge scripts/frame. Hakuna wildcard, unsafe-eval, frame embedding ya
+console, backend proxy au production API destination. Inline styles zinahitajika
+kwa hosted Clerk UI. Existing `api.example.com` placeholders zimeondolewa hapa.
+Ikiwa Clerk flow nyingine inahitaji origin mpya, review specific origin na tests;
+usiweke `*` au kuzima CSP. Anza existing-user email/password/code sign-in; OAuth,
+new sign-up, organization management na custom callbacks si acceptance ya PR hii.
+
+## 3. Ruhusu frontend origin kwenye gateway
+
+GitHub → Settings → Environments → `staging-evals` → **Variables**:
+
+`CORS_ALLOWED_ORIGINS=https://YOUR-STABLE-FRONTEND-HOST`
+
+Tumia origin tu: scheme + hostname (+ explicit port ikiwa ipo), bila path/trailing
+slash. Ikiwa origins ni zaidi ya moja, comma-separated exact HTTPS origins tu.
+Usitumie `*`. Kisha endesha **Workers staging deploy workflow mpya** baada ya main
+CI kupita ili gateway ipokee CORS var. Frontend deploy pekee haisasishi gateway.
+Usiunde public API route; `platform-api-staging` ibaki private.
+
+Clerk dev app inaweza kuweka limits kwa deployment domains/redirects. Ikiwa
+Dashboard ina domain/redirect allowlist, ruhusu frontend origin halisi tu. Page
+hutumia hash-based `<SignIn>` na sign-up link imezimwa. Hakuna Clerk Secret Key
+inayoongezwa kwa frontend au gateway verifier. Sign out hurudi `/` kwenye origin
+hiyo hiyo.
+
+## 4. Server-controlled tenant claim (muhimu kabla ya ping)
+
+Users pekee hawatoshi: gateway verifier inahitaji JWT `sub` na `tenant_id` (au org
+claim, lakini Clerk `org_…` si Neon UUID). Kwa smoke tests, tumia tenant UUID ya
+**synthetic staging** unayoisimamia, si ID inayochaguliwa na user kwenye page.
+
+- Neon staging SQL Editor inaweza kusoma existing tenants kwa owner:
+  `SELECT id, name FROM tenants ORDER BY created_at LIMIT 20;`
+- Ikiwa hakuna tenant, simama: identity/tenant provisioning ya staging inahitaji
+  hatua iliyoreviewiwa tofauti. Migrations haziseed tenant fixtures; usiendeshe
+  destructive DB-test scripts dhidi ya live staging ili kupata tenant.
+- Clerk Dashboard → user wa synthetic staging → **Public metadata** inayowekwa na
+  admin, mfano `tenant_id` yenye existing Neon UUID, na `role` yenye `member`.
+  Usitumie `unsafeMetadata`, browser input au frontend inayoweza kuandika claim.
+  Public metadata si secret, lakini kuibadilisha ni privileged operation.
+- Clerk session token customization (Sessions → token editor, jina la menu
+  linaweza kutofautiana): ongeza top-level custom claims zinazosomeka na verifier:
+
+```json
+{
+  "tenant_id": "{{user.public_metadata.tenant_id}}",
+  "role": "{{user.public_metadata.role}}"
+}
+```
+
+Haya ni **session token customizations**, si JWT template tofauti: page hutumia
+`getToken()` bila template. Hakikisha live Clerk app inasupport syntax hiyo na
+preview ya claims ina UUID/role halisi, si empty/template literal. Usipaste session
+JWT kwenye online decoder au chat. Sign out/sign in upya baada ya claims change.
+Backend verifier pekee ndiyo inayothibitisha signature/issuer; page haiamini
+client-side decoded claims kama authorization proof.
+
+Kwa conversation/document tests baadaye, Neon `users.external_user_id` lazima
+ilingane na Clerk `sub` na tenant yake. Page hii haiprovision user/tenant, haibadilishi
+roles, wala haipeani admin automatically. Warmup success haihakikishi kwamba row
+ya tenant/user ipo au tenant isolation acceptance imepita.
+
+## 5. Verify katika browser
+
+Hakuna checks zinazoanza automatically baada ya page load/login. Bofya kwa order:
+
+1. **Gateway health** (public): HTTP success na `status: ok`. Hii si auth/DB proof.
+2. **Sign in** kwa existing test user. Token haionyeshwi/copy/download.
+3. **Authenticated API ping**: inahitaji HTTP success + `pong: true`. Hii inakagua
+   Clerk verification na gateway→private API signing/binding, si database.
+4. **Database warmup**: manual **POST**; success inahitaji `warmed: true`.
+   HTTP 200 + `warmed: false` ni **NOT PASSED**, si success. Inaweza kuamsha Neon na
+   kugusa tenant/cache queries; hakuna LLM/model request. Free CPU limits bado zipo.
+5. **Sign out**: results zinafutwa, in-flight request inafutwa na authenticated
+   buttons zinadisable session ikitoka. Session-switch stale responses hazionyeshwi.
+
+Requests zina 20s timeout, no retries, no redirects na no cookies kwa gateway
+(`credentials: omit`); Bearer JWT hutumwa kwa fixed HTTPS gateway tu. Response
+body/tenant context/raw transport exceptions hazionyeshwi. Fixed safe result
+messages tu. UI tests/mock sessions si uthibitisho wa live Clerk/CORS/CSP flow.
+
+401 inaweza kuwa missing/expired session, issuer au tenant claim; 403 access;
+429 rate limit. Gateway early rejection inaweza kukosa CORS headers, hivyo browser
+itaonyesha generic network/CORS failure badala ya 401. Usizime auth/RLS ili kupita.
+Angalia reviewed origin/claim settings; share fixed result message tu, si HAR/JWT.
+Usipaste passwords/Gemini/R2/signing secrets kwenye page.
+
+## Scope na gharama
+
+Hii si authorization/security audit, ingestion acceptance, measured latency,
+agent quality eval au product frontend. Smoke probes si tenant adversarial tests.
+Hakuna telemetry SDK ya app iliyoongezwa; Clerk SDK inaweza kufanya own auth-related
+network traffic. Hakuna live deployment au user provisioning inayofanywa kwa
+kuongeza files hizi. Operator huapprove frontend na gateway deployment. Hakuna
+billing change, paid model eval au production data iliyoidhinishwa.
