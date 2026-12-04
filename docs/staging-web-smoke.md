@@ -224,3 +224,26 @@ Owner insert permission na schema iliyomigrate zinahitajika. Schema/privilege
 failure si ruhusa ya kuzima RLS. Usirun destructive test fixtures kwenye staging.
 Workflow hii haitoi uthibitisho wa live Clerk authentication, user mapping au
 full tenant isolation acceptance. Output ID inaonyeshwa tu baada ya gate success.
+
+### Authenticated ping HTTP403 baada ya kuweka tenant claims
+
+Usipandishe user kuwa admin kama njia ya kutatua hili. `/v1/ping` haina
+admin-role/DB-row lookup; API middleware kwanza inahitaji gateway marker na
+nonempty X-Request-Id/X-Tenant-Id, kisha inaverify signature. Fixed UI wording ya
+403 ni generic; si uthibitisho kwamba tenant row/role ndiyo imekosewa.
+
+Regression ilipatikana: gateway ilitengeneza request ID kwa log/response lakini
+forwarding/signing ilitumia incoming header pekee (empty kama browser haikutuma).
+Hii husababisha private API missing-marker-context HTTP403 hata Clerk token
+ikiwa imepita. Fix inahifadhi ID mara moja kwenye request context, kisha huitumia
+kwa forwarded X-Request-Id, marker signature na final response header. Empty
+incoming ID pia hubadilishwa na generated ID. Private API signature/freshness
+checks hazijalegezwa. Tests zinatumia browser-style requests bila request-id,
+empty ID na supplied ID kwa member ping/warmup, na verifier kwenye fake binding.
+Hizi si live Clerk/Workers integration acceptance.
+
+Baada ya review/merge na green main CI, run **Workers staging deploy mpya** kwenye
+main. Hakuna DB migration, role elevation, secret reset au frontend rebuild
+inayohitajika kwa request-ID fix. Kisha manual ping → warmup. Ikiwa 403 inaendelea,
+kagua service binding destination na shared signing-secret deployment kwa njia
+salama; usitume secret/marker/JWT kwenye chat. Usidisable private API marker check.
