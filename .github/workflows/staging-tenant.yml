@@ -1,0 +1,43 @@
+name: Staging synthetic tenant (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type CREATE_SYNTHETIC_STAGING_TENANT (one fixed synthetic tenant; no users or password changes)"
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: staging-control-plane
+  cancel-in-progress: false
+jobs:
+  tenant:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'CREATE_SYNTHETIC_STAGING_TENANT'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging-evals
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require successful main CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/require_main_ci.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Offline staging safety checks (no credentials)
+        run: python3 -m unittest discover -s scripts/tests -v
+      - name: Install PostgreSQL client
+        run: sudo apt-get update -qq && sudo apt-get install -y postgresql-client
+      - name: Create or verify one synthetic staging tenant
+        env:
+          STAGING_TENANT_CONFIRM: ${{ inputs.confirmation }}
+          STAGING_NEON_HOST: ${{ vars.STAGING_NEON_HOST }}
+          STAGING_NEON_DATABASE: ${{ vars.STAGING_NEON_DATABASE }}
+          STAGING_DATABASE_OWNER_URL: ${{ secrets.STAGING_DATABASE_OWNER_URL }}
+          STAGING_APP_DB_PASSWORD: ${{ secrets.STAGING_APP_DB_PASSWORD }}
+        run: python3 scripts/staging_tenant.py

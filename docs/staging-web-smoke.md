@@ -186,3 +186,41 @@ Kagua session claim `tenant_id` yenye UUID halisi kutoka admin-controlled metada
 (sehemu4); app hutumia default `getToken()` session, si named JWT template.
 Pia issuer/JWKS na public key lazima ziwe dev app hiyo hiyo. Baada ya claim change
 sign out/sign in. Usishare JWT au private metadata/credentials katika issue/chat.
+
+## 6. Kama tenants table iko tupu: manual synthetic tenant workflow
+
+Migrations haziongezi tenant. Workflow **Staging synthetic tenant (manual)**
+(`.github/workflows/staging-tenant.yml`) huunda row MOJA yenye ID ya kudumu,
+name `Synthetic staging smoke tenant`, plan `free`, status `active`.
+Haitengenezi Clerk user/claims, Neon user mapping, content au model calls.
+
+Baada ya PR review/merge na green main CI:
+
+1. Hakikisha `staging-evals` Environment variables `STAGING_NEON_HOST` na
+   `STAGING_NEON_DATABASE` zinaelekeza **current staging branch**, si production.
+   Shared URI validation inalinganisha host/database; haiwezi yenyewe kujua Neon
+   branch ni staging. Reviewer lazima ahakiki target. Usitume URL/password chat.
+2. Existing Environment secrets `STAGING_DATABASE_OWNER_URL` na
+   `STAGING_APP_DB_PASSWORD` zinatumika kwenye shared validation. App password
+   haiwekwi SQL wala kubadilishwa, na haipitishwi kwa psql na workflow hii.
+   Hakuna secret mpya inayohitajika; usirotate passwords kwa ajili ya tenant.
+3. GitHub → Actions → **Staging synthetic tenant (manual)** → Run workflow →
+   branch **main**. Confirmation: `CREATE_SYNTHETIC_STAGING_TENANT`.
+   Main-only gate, exact successful main CI gate, staging Environment approvals
+   na shared control-plane concurrency bado vinatumika.
+4. Baada ya PASS, log ina `Clerk Public metadata tenant_id: ...`. ID si secret.
+   Tumia ID hiyo kwa synthetic test user pekee katika Clerk Public metadata,
+   pamoja na `role: member`; fuata session token customization kwenye sehemu4.
+5. Sign out/sign in, kisha manual authenticated ping na warmup.
+
+Workflow inatumia transaction moja, fixed constants na transaction advisory lock;
+rerun haitengenezi row nyingine. Row yenye same ID lakini name/plan/status au org
+mapping tofauti inafanya workflow FAIL bila ku-overwrite. Haidisable RLS wala
+kubadilisha role/password. SQL/driver output inafichwa; validation/gate messages
+pekee zinaonekana. Connection ikikatika baada ya COMMIT, outcome inaweza kutokuwa
+wazi: rerun ni salama na itathibitisha row badala ya kuunda duplicate.
+
+Owner insert permission na schema iliyomigrate zinahitajika. Schema/privilege
+failure si ruhusa ya kuzima RLS. Usirun destructive test fixtures kwenye staging.
+Workflow hii haitoi uthibitisho wa live Clerk authentication, user mapping au
+full tenant isolation acceptance. Output ID inaonyeshwa tu baada ya gate success.
