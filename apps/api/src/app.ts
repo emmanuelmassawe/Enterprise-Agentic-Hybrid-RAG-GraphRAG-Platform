@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { warmupFailureCategory } from "./modules/health/warmup-diagnostics.js";
 import { verifyGatewayMarker } from "@platform/auth";
 import { TenantContextSchema, problemResponse } from "@platform/contracts";
 import type { ApiApp, ApiVariables } from "./context.js";
@@ -85,7 +86,11 @@ export function createApiApp(deps: ApiDeps): ApiApp {
     try {
       const warm = await deps.backend.health.warm(scope.tenantId);
       return c.json({ warmed: true, latencyMs: warm.latencyMs });
-    } catch {
+    } catch (error) {
+      deps.logger.warn("database warmup failed", {
+        requestId: c.get("tenantContext").requestId,
+        category: warmupFailureCategory(error),
+      });
       // Warm-up is best-effort: a failure must never break the console (§15.4).
       return c.json({ warmed: false, latencyMs: 0 });
     }

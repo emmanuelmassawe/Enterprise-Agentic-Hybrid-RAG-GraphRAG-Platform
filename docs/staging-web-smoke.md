@@ -247,3 +247,39 @@ main. Hakuna DB migration, role elevation, secret reset au frontend rebuild
 inayohitajika kwa request-ID fix. Kisha manual ping → warmup. Ikiwa 403 inaendelea,
 kagua service binding destination na shared signing-secret deployment kwa njia
 salama; usitume secret/marker/JWT kwenye chat. Usidisable private API marker check.
+
+### Warmup HTTP200 yenye warmed:false baada ya auth kupita
+
+Hii ina maana API warmup handler imefikiwa, lakini `health.warm()` imethrow.
+HTTP200 ni best-effort response, **si warmup success**. Usibadili Clerk role,
+password au kuunda tenant nyingine kwa kutegemea result hii pekee.
+
+Warmup adapter sasa hutumia shared `withTenantReadOnly`: BEGIN → READ ONLY →
+transaction-local tenant context → explicitly tenant-filtered queries → COMMIT
+(au ROLLBACK). RLS haijazimwa. Chunk touch ni EXISTS yenye LIMIT1, si count(*)
+ambayo inge-scan kila matching chunk licha ya LIMIT1 baada ya aggregate.
+Regression tests hutumia migrated embedded PostgreSQL, app_user role, empty
+pooled tenant setting, invalid UUID na revoked privileges/rollback. Old code
+inashindwa transaction/context contract assertion; hilo si uthibitisho wa
+specific live error wala Neon WebSocket/TLS connectivity.
+
+Baada ya reviewed merge, green main CI na **Workers staging deploy mpya**, run
+manual warmup tena. Hakuna DB migration, frontend rebuild au credential change
+inayohitajika kwa adapter fix. Ikiwa bado warmed:false:
+
+- Cloudflare Dashboard → Workers & Pages → **platform-api-staging** →
+  Observability/Logs (jina la tab linaweza kutofautiana). Fungua logs kabla ya
+  manual warmup ikiwa unatumia live view; usiendeshe check loop/keep-alive.
+- Tafuta event `database warmup failed` kwa request ID/time ya check. API ina-log
+  `category` kutoka fixed allowlist, si raw error, SQL, token au database URL.
+- `database_auth`: role/login/password verification; `database_connection`:
+  SQLSTATE connection class; `database_permission`: DB privileges;
+  `database_schema`: missing relation/column/schema; `database_input_or_context`:
+  invalid SQL input/context; `database_query_cancelled`: statement cancelled;
+  `unclassified`: code haijulikani/haipo, **si uthibitisho** wa network au auth.
+- Share category na check outcome tu; usipaste full request headers/HAR, SQL,
+  secrets, connection URLs au tokens. Logs zikikosekana, hilo si success proof.
+
+`warmed:true` bado si user mapping/provisioning, content retrieval au full tenant
+isolation acceptance. Adapter touch haina sharti la tenant row kuwepo; existing
+tenant provisioning ina-reviewiwa tofauti. No model/provider call or retries added.
