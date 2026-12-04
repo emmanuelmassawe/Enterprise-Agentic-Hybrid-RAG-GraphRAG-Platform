@@ -1,0 +1,45 @@
+name: Staging database runtime probe (read-only)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type PROBE_STAGING_DATABASE_ONLY (read-only WebSocket login and warmup; no deploy)"
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: staging-control-plane
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'PROBE_STAGING_DATABASE_ONLY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging-evals
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require successful main CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/require_main_ci.py
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build API dependencies and run offline probe tests
+        run: |
+          pnpm --filter @platform/api^... build
+          pnpm --filter @platform/api exec vitest run scripts/staging-db-probe.test.ts
+      - name: Probe staging database with Worker WebSocket dialect (no deployment)
+        env:
+          STAGING_DB_PROBE_CONFIRM: ${{ inputs.confirmation }}
+          STAGING_NEON_HOST: ${{ vars.STAGING_NEON_HOST }}
+          STAGING_NEON_DATABASE: ${{ vars.STAGING_NEON_DATABASE }}
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: pnpm --filter @platform/api exec tsx scripts/staging-db-probe.ts
