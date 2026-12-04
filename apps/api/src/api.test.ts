@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { signGatewayMarker } from "@platform/auth";
 import { createApiApp } from "./app.js";
 import { createTestDeps, TEST_GATEWAY_SECRET, testEnv } from "./testing/deps.js";
@@ -97,6 +97,30 @@ describe("api (private Worker)", () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as { type: string };
     expect(body.type).toContain("problem");
+  });
+
+  it.each([
+    ["28P01", "database_auth"], ["28000", "database_auth"],
+    ["08006", "database_connection"], ["42501", "database_permission"],
+    ["42P01", "database_schema"], ["42703", "database_schema"],
+    ["22P02", "database_input_or_context"], ["57014", "database_query_cancelled"],
+    ["private-dsn-in-code", "unclassified"], [undefined, "unclassified"],
+  ])("keeps warmup failure best-effort and logs only safe category (%s)", async (code, category) => {
+    const logs: string[] = [];
+    const { deps } = createTestDeps({ logSink: (line) => logs.push(line) });
+    const error = Object.assign(new Error("private-dsn-and-sql-in-message"), { code });
+    vi.spyOn(deps.backend.health, "warm").mockRejectedValueOnce(error);
+    const app = createApiApp(deps);
+    const res = await app.request("http://api/v1/warmup", {
+      method: "POST", headers: await signedHeaders(),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ warmed: false, latencyMs: 0 });
+    const text = logs.join("\n");
+    expect(text).toContain(category);
+    expect(text).toContain("req_1");
+    expect(text).not.toContain("private-dsn");
+    expect(text).not.toContain("private-dsn-and-sql-in-message");
   });
 
   it("serves POST /v1/warmup without touching a provider (§15.4)", async () => {

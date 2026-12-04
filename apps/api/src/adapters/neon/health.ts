@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import type { HealthStore } from "../../ports/index.js";
 import type { Database } from "./schema.js";
-import { assertTenantId } from "./tenant.js";
+import { withTenantReadOnly } from "./tenant.js";
 
 /**
  * Health + warm-up (agent.md §15.4).
@@ -24,13 +24,16 @@ export class NeonHealthStore implements HealthStore {
   }
 
   async warm(tenantId: string): Promise<{ latencyMs: number }> {
-    const id = assertTenantId(tenantId);
     const started = Date.now();
-    // Touch the hot paths: corpus_version (documents/tenants) and one chunk row.
-    await sql`
-      select (select corpus_version from tenants where id = ${id}) as corpus_version,
-             (select count(*) from chunks where tenant_id = ${id} and is_active limit 1) as chunks
-    `.execute(this.db);
+    // RLS context must be LOCAL to the same transaction as tenant reads.
+    // EXISTS touches at most one active chunk; count(*) LIMIT 1 still scans
+    // every matching chunk because LIMIT applies after the aggregate.
+    await withTenantReadOnly(this.db, tenantId, async (tx) => {
+      await sql`
+        select (select corpus_version from tenants where id = ${tenantId}) as corpus_version,
+               exists(select 1 from chunks where tenant_id = ${tenantId} and is_active limit 1) as has_chunks
+      `.execute(tx);
+    });
     return { latencyMs: Math.max(0, Date.now() - started) };
   }
 }
