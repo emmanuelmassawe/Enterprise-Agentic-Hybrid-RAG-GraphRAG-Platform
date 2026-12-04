@@ -6,6 +6,14 @@ on:
         description: "Type DEPLOY_SYNTHETIC_STAGING (deploys private API then public gateway; no paid eval)"
         required: true
         type: string
+      database_url_source:
+        description: "existing_url uses stored URI; app_password builds URI from raw STAGING_APP_DB_PASSWORD (no password change)"
+        required: true
+        type: choice
+        default: existing_url
+        options:
+          - existing_url
+          - app_password
 permissions:
   contents: read
   actions: read
@@ -59,7 +67,9 @@ jobs:
           STAGING_NEON_HOST: ${{ vars.STAGING_NEON_HOST }}
           STAGING_NEON_DATABASE: ${{ vars.STAGING_NEON_DATABASE }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STAGING_DATABASE_URL_SOURCE: ${{ inputs.database_url_source }}
           STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          STAGING_APP_DB_PASSWORD: ${{ secrets.STAGING_APP_DB_PASSWORD }}
           GATEWAY_SIGNING_SECRET: ${{ secrets.GATEWAY_SIGNING_SECRET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

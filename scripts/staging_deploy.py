@@ -14,6 +14,7 @@ import tempfile
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from staging_config import ROOT, render
+from staging_db_url import application_database_url, DatabaseUrlInputError
 from staging_migrate import APP_CHECK, ROLE_CHECK, GateFailure, run_gate
 
 
@@ -75,7 +76,10 @@ def secrets(env):
     signing = need("GATEWAY_SIGNING_SECRET")
     if len(signing) < 32:
         raise DeployValidation("GATEWAY_SIGNING_SECRET must have at least 32 characters")
-    app_url = need("STAGING_DATABASE_URL")
+    try:
+        app_url = application_database_url(env)
+    except DatabaseUrlInputError as error:
+        raise DeployValidation(str(error)) from None
     if any(c.isspace() for c in app_url) or any(c in app_url for c in ("'", '\"')):
         raise DeployValidation("STAGING_DATABASE_URL must be a URI only, without psql wrapper, quotes or whitespace")
     try:
