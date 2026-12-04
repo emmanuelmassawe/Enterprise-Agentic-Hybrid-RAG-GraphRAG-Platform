@@ -283,3 +283,43 @@ inayohitajika kwa adapter fix. Ikiwa bado warmed:false:
 `warmed:true` bado si user mapping/provisioning, content retrieval au full tenant
 isolation acceptance. Adapter touch haina sharti la tenant row kuwepo; existing
 tenant provisioning ina-reviewiwa tofauti. No model/provider call or retries added.
+
+### database_auth kwenye Worker lakini deploy preflight imepita
+
+Deployment preflight hutumia native psql/libpq. API hutumia
+`@neondatabase/serverless` Pool kupitia Neon WebSocket dialect. Hivyo native
+login success si runtime WebSocket proof. `database_auth` ni fixed category ya
+SQLSTATE28000/28P01, si uthibitisho kwamba password pekee imekosewa. Usibadili
+Clerk claims, RLS, database role, password au Worker secret manually kwa guess.
+
+Workflow mpya **Staging database runtime probe (read-only)** inatumia same
+`NeonPoolDialect` na `NeonHealthStore`, na exact unmodified
+`staging-evals` secret `STAGING_DATABASE_URL`. Haipokei owner URL au Cloudflare
+API token; hakuna deployment, migration, role/password changes, seeds, model
+calls au periodic keep-alive. Transactions ni READ ONLY na LOCAL tenant context.
+SQL hureturn role-safety boolean tu (si rows za content au connection fields).
+Probe hutumia synthetic staging UUID iliyoundwa na tenant workflow.
+
+Baada ya reviewed merge na green main CI:
+
+1. Hakiki Environment `staging-evals` host/database bado ni current staging,
+   si production. Input validation hulinganisha target lakini haiwezi kutambua
+   staging intent kutoka Neon hostname pekee.
+2. GitHub Actions → **Staging database runtime probe (read-only)** → Run workflow
+   → **main** → confirmation `PROBE_STAGING_DATABASE_ONLY`.
+3. Fungua job **probe**, step **Probe staging database with Worker WebSocket
+   dialect (no deployment)**. Share `START`/`PASS`/`FAIL` fixed lines tu; usitume
+   secret, URL, SQL au raw provider diagnostics.
+4. FAIL kabla ya login PASS yenye `category=database_auth`: WebSocket driver
+   imekataa login hata kwa current GitHub URL; si proof ya manually edited Worker
+   secret. Kagua transport/auth/URL handling kwa ushahidi kabla ya password reset.
+5. Login PASS lakini warmup FAIL: login imepita; tumia last START na safe category
+   kutenganisha schema/permission/context/query failure.
+6. Zote PASS lakini live Worker bado false: chunguza Worker active version,
+   bound secret/environment na Workers-specific runtime differences. Node22
+   Actions success si proof ya live Workers TLS/WebSocket/network behavior.
+
+Probe ina connection/query timeouts na job timeout, ina-cleanup pool na inarudisha
+nonzero exit baada ya failure. No automatic retries. Error messages/SQL/DSNs
+hazichapishwi; unknown SQLSTATE hugeuzwa `unclassified`. Offline tests hazifanyi
+live connection. Workflow haijirun yenyewe baada ya merge.

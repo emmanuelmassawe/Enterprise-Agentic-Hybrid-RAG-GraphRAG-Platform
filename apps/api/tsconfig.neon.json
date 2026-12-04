@@ -2,7 +2,14 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "rootDir": ".",
-    "types": ["@cloudflare/workers-types", "node"]
+    "types": [
+      "@cloudflare/workers-types",
+      "node"
+    ]
   },
-  "include": ["integration/**/*.ts", "vitest.neon.config.ts"]
+  "include": [
+    "integration/**/*.ts",
+    "vitest.neon.config.ts",
+    "scripts/staging-db-probe*.ts"
+  ]
 }
