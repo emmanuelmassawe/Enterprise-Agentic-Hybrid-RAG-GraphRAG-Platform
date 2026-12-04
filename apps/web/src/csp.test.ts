@@ -53,6 +53,7 @@ describe("vercel.json CSP", () => {
       "'self'",
       "https://up-reptile-7618.clerk.accounts.dev",
       "https://challenges.cloudflare.com",
+      "https://cdn.protect.clerk.com",
     ]);
     expect(directive(csp, "frame-src")).toEqual([
       "https://challenges.cloudflare.com",
@@ -60,6 +61,24 @@ describe("vercel.json CSP", () => {
     expect(header("Cache-Control")).toBe("no-store");
     expect(csp).not.toContain("unsafe-eval");
     expect(csp).not.toContain("api.example.com");
+  });
+
+  it("allows Clerk blob workers without broadening executable scripts or connections", () => {
+    const csp = header("Content-Security-Policy");
+    expect(directive(csp, "worker-src")).toEqual(["'self'", "blob:"]);
+    const scripts = directive(csp, "script-src");
+    expect(scripts).toContain("https://cdn.protect.clerk.com");
+    expect(scripts).not.toContain("blob:");
+    expect(scripts).not.toContain("'unsafe-inline'");
+    expect(scripts).not.toContain("'unsafe-eval'");
+    expect(csp).not.toContain("*");
+    expect(directive(csp, "connect-src")).toEqual([
+      "'self'",
+      "https://platform-gateway-staging.emmanuellelo.workers.dev",
+      "https://up-reptile-7618.clerk.accounts.dev",
+      "https://challenges.cloudflare.com",
+    ]);
+    expect(directive(csp, "frame-src")).not.toContain("blob:");
   });
 
   it("disables objects, base, and framing", () => {
