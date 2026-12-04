@@ -323,3 +323,31 @@ Probe ina connection/query timeouts na job timeout, ina-cleanup pool na inarudis
 nonzero exit baada ya failure. No automatic retries. Error messages/SQL/DSNs
 hazichapishwi; unknown SQLSTATE hugeuzwa `unclassified`. Offline tests hazifanyi
 live connection. Workflow haijirun yenyewe baada ya merge.
+
+#### Probe ikisema input_validation kabla ya connection
+
+Hii si WebSocket login failure: hakuna database command iliyojaribiwa. Generic
+message ya awali ilificha field iliyokataliwa. Updated probe ina-log fixed
+`input_validation category=...` bila values, URL fragments, password length/hash
+au raw parser exception. Hakuna validation rule iliyolegezwa.
+
+- `confirmation`/`main_ref`: new manual run lazima iwe main na confirmation sahihi.
+- `url_missing`/`url_format`/`url_parse`: secret haipo, ina wrapper/whitespace/control
+  au URI syntax haiwezi kusomeka. Usi-copy secret hapa.
+- `host_config`/`host_mismatch`/`url_port`: direct Neon target config/match/port.
+- `url_scheme`/`url_fragment`: PostgreSQL URI only, no fragment; password reserved
+  characters lazima ziwe URL-encoded.
+- `username`/`username_encoding`: username lazima iwe app_user na URI encoding halali.
+- `database_config`/`database_encoding`/`database_mismatch`: config au database URI path.
+- `password_encoding`: percent-encoded password haiwezi kudecode kama UTF-8 URI
+  component (mfano literal percent iliyounda invalid percent sequence). Hii ni
+  parser input issue, si proof password yenyewe ni wrong. URL field iwe encoded
+  exactly once, wakati app-password secret ni raw. Usirotate bila review.
+- `password_short`/`password_control`: minimum raw decoded password length/control rule.
+- `sslmode`/`query_options`/`channel_binding`: reviewed query options/duplicates/TLS rule.
+
+Baada ya merge na green main CI, **new run** ya read-only probe kwenye main ndiyo
+itatumia diagnostics mpya. Re-run failed run ya zamani bado hutumia old commit.
+Hakuna Workers deploy, DB migration au frontend rebuild inayohitajika kwa
+validation diagnostics hizi. Share fixed category tu; rekebisha relevant input
+baada ya kujua category, si kubadilisha secrets zote kwa kubahatisha.
