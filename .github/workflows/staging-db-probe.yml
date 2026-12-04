@@ -6,6 +6,14 @@ on:
         description: "Type PROBE_STAGING_DATABASE_ONLY (read-only WebSocket login and warmup; no deploy)"
         required: true
         type: string
+      database_url_source:
+        description: "existing_url uses stored URI; app_password builds URI from raw STAGING_APP_DB_PASSWORD (no password change)"
+        required: true
+        type: choice
+        default: existing_url
+        options:
+          - existing_url
+          - app_password
 permissions:
   contents: read
   actions: read
@@ -34,6 +42,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build API dependencies and run offline probe tests
         run: |
+          python3 -m unittest discover -s scripts/tests -v
           pnpm --filter @platform/api^... build
           pnpm --filter @platform/api exec vitest run scripts/staging-db-probe.test.ts
       - name: Probe staging database with Worker WebSocket dialect (no deployment)
@@ -41,5 +50,7 @@ jobs:
           STAGING_DB_PROBE_CONFIRM: ${{ inputs.confirmation }}
           STAGING_NEON_HOST: ${{ vars.STAGING_NEON_HOST }}
           STAGING_NEON_DATABASE: ${{ vars.STAGING_NEON_DATABASE }}
+          STAGING_DATABASE_URL_SOURCE: ${{ inputs.database_url_source }}
           STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
-        run: pnpm --filter @platform/api exec tsx scripts/staging-db-probe.ts
+          STAGING_APP_DB_PASSWORD: ${{ secrets.STAGING_APP_DB_PASSWORD }}
+        run: python3 scripts/staging_db_probe.py

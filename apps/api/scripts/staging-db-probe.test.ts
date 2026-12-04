@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { Client } from "@neondatabase/serverless";
 import { INPUT_FAILURES, runProbe, validatedUrl } from "./staging-db-probe.js";
 const fixture = () => ({
   GITHUB_REF: "refs/heads/main",
@@ -146,6 +147,31 @@ describe("staging runtime probe offline safety", () => {
       expect(probe).not.toHaveBeenCalled();
     }
   });
+  it.each(["%FF", "%2F", "@:#/?&=+\\'\"!*()", "é雪", "has spaces"])(
+    "accepts once-encoded raw password without changing driver credentials (%s)",
+    (suffix) => {
+      const raw = "synthetic-password-longer-than-32-characters" + suffix;
+      // RFC3986 component escaping, equivalent to Python quote(safe="").
+      const encoded = encodeURIComponent(raw).replace(
+        /[!'()*]/g,
+        (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase(),
+      );
+      const env = fixture();
+      env.STAGING_DATABASE_URL = `postgresql://app_user:${encoded}@${env.STAGING_NEON_HOST}:5432/neondb?sslmode=require&channel_binding=require`;
+      const url = validatedUrl(env);
+      // Constructor/parser only, no connect/query and no credentials printed.
+      const parsed = new Client({ connectionString: url }) as unknown as {
+        password: string;
+        host: string;
+        user: string;
+        database: string;
+      };
+      expect(parsed.password === raw).toBe(true);
+      expect(parsed.host).toBe(env.STAGING_NEON_HOST);
+      expect(parsed.user).toBe("app_user");
+      expect(parsed.database).toBe("neondb");
+    },
+  );
   it.each(["28P01", "28000", "08006", "private-code"])(
     "redacts driver failures (%s)",
     async (code) => {

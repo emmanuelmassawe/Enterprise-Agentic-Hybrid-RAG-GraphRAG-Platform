@@ -351,3 +351,43 @@ itatumia diagnostics mpya. Re-run failed run ya zamani bado hutumia old commit.
 Hakuna Workers deploy, DB migration au frontend rebuild inayohitajika kwa
 validation diagnostics hizi. Share fixed category tu; rekebisha relevant input
 baada ya kujua category, si kubadilisha secrets zote kwa kubahatisha.
+
+#### Kutatua password_encoding bila kunakili secret au ku-encode mtandaoni
+
+Chaguo jipya **database_url_source** lipo kwenye read-only runtime probe na
+Workers staging deploy. Default ni **existing_url** (tabia ya zamani, hakuna
+silent switch). Kwa `password_encoding`, chagua **app_password** ili shared
+Python helper ijenge canonical URI kutoka:
+
+- `STAGING_APP_DB_PASSWORD`: raw password iliyohifadhiwa kwenye `staging-evals`
+  na kutumiwa na migration kuweka password ya `app_user`;
+- `STAGING_NEON_HOST` na `STAGING_NEON_DATABASE`: reviewed current staging target.
+
+Helper inatumia `quote(..., safe="")` ku-encode password/path exactly once,
+fixed username `app_user`, port5432, sslmode=require na channel_binding=require.
+Literal `%FF`, `%2F`, `@`, `#`, slash, quotes na Unicode kwenye **raw** password
+zina-encodeiwa kama data, si URI syntax. Raw secret haipaswi kuwa password
+iliyokwisha-URL-encodeiwa. Minimum length/no NUL-CR-LF/placeholder checks bado zipo.
+Helper haibadili password, GitHub secret au Neon configuration. Hakuna owner URL,
+credential argv, GITHUB_ENV, connection URL logging au secret artifact.
+
+Baada ya reviewed merge na green main CI:
+
+1. **NEW** run ya **Staging database runtime probe (read-only)** kwenye main:
+   confirmation `PROBE_STAGING_DATABASE_ONLY`, database_url_source **app_password**.
+2. Ikiwa role/login na warmup zote PASS, **NEW** run ya **Deploy Workers staging
+   (manual)** kwenye main: confirmation `DEPLOY_SYNTHETIC_STAGING`, na
+   database_url_source **app_password** pia. Deploy bado inafanya independent
+   app_user login/privilege/RLS gate kabla ya Cloudflare mutation.
+3. Jaribu frontend manual ping → warmup baada ya deployment success.
+4. Ikiwa probe imefika WebSocket login lakini database_auth bado ipo, simama:
+   raw secret inaweza kutolingana na installed DB password au kuna runtime/auth
+   issue nyingine. Hii si ruhusa ya ku-reset password/migrate blindly.
+
+Hakuna migration au frontend rebuild inayohitajika. Malformed legacy
+STAGING_DATABASE_URL hairekebishwi/kuandikwa upya automatically: app_password
+mode **haiitumii**. Chagua app_password tena kwa runs zinazofuata mpaka legacy
+URI irekebishwe kwa njia iliyoreviewiwa. Usichague existing_url ukitarajia helper
+ibadilishe secret. Canonical URI hutumiwa privately kwa native deployment gate
+na Worker version-bound DATABASE_URL; probe hupokea URI hiyo ndani ya child env
+tu, si raw password secret. No live acceptance claimed until user runs checks.
