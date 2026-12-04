@@ -112,6 +112,67 @@ describe("gateway", () => {
     ).toBe(true);
   });
 
+  it.each([undefined, "", "req_browser_supplied"])(
+    "forwards a nonempty request ID matching response and marker (input: %s)",
+    async (suppliedId) => {
+      const received: string[] = [];
+      const secret = "test-signing-secret-0123456789";
+      const { app } = setup({
+        API: {
+          async fetch(req: Request) {
+            const requestId = req.headers.get("x-request-id") ?? "";
+            const tenantId = req.headers.get("x-tenant-id") ?? "";
+            const marker = req.headers.get("x-gateway-marker") ?? "";
+            // Private API's mandatory-header and cryptographic boundary, not
+            // the permissive 200 fake used by older gateway forwarding tests.
+            if (!requestId || !tenantId || !marker)
+              return new Response(null, { status: 403 });
+            if (
+              !(await verifyGatewayMarker(secret, marker, {
+                requestId,
+                tenantId,
+              }))
+            ) {
+              return new Response(null, { status: 403 });
+            }
+            received.push(requestId);
+            expect(tenantId).toBe("a82fba58-9037-4ec8-93ea-05618c5f530d");
+            expect(req.headers.get("x-user-id")).toBe("user_synthetic");
+            expect(req.headers.get("x-role")).toBe("member");
+            expect(req.headers.get("authorization")).toBeNull();
+            return Response.json({ ok: true });
+          },
+        },
+      });
+      const memberToken = devToken(
+        "a82fba58-9037-4ec8-93ea-05618c5f530d",
+        "user_synthetic",
+        "member",
+      );
+      for (const path of ["/v1/ping", "/v1/warmup"]) {
+        const res = await app.request(`https://gateway${path}`, {
+          method: path.endsWith("warmup") ? "POST" : "GET",
+          headers: {
+            authorization: `Bearer ${memberToken}`,
+            origin: "https://app.example.com",
+            ...(suppliedId === undefined ? {} : { "x-request-id": suppliedId }),
+            "x-gateway-marker": "forged.client-marker",
+            "x-tenant-id": "forged-tenant",
+          },
+        });
+        expect(res.status).toBe(200);
+        const id = res.headers.get("x-request-id");
+        expect(id).toBe(received.at(-1));
+        if (suppliedId) expect(id).toBe(suppliedId);
+        else expect(id).toMatch(/^req_[0-9a-f]{32}$/);
+        expect(res.headers.get("access-control-allow-origin")).toBe(
+          "https://app.example.com",
+        );
+      }
+      if (!suppliedId) expect(new Set(received).size).toBe(2);
+    },
+  );
+
   it("answers CORS preflight before auth for allowed origins", async () => {
     const { app } = setup();
     const res = await app.request("http://localhost/v1/search", {
@@ -161,6 +222,7 @@ describe("gateway", () => {
         },
       });
       expect(res.status).toBe(401);
+      expect(res.headers.get("x-request-id")).toMatch(/^req_[0-9a-f]{32}$/);
       expect(res.headers.get("access-control-allow-origin")).toBe(
         "https://app.example.com",
       );

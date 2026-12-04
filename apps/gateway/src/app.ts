@@ -116,7 +116,7 @@ function stripUntrusted(headers: Headers): Headers {
   return out;
 }
 
-type GatewayVariables = { identity?: Identity };
+type GatewayVariables = { identity?: Identity; requestId: string };
 
 export function createGatewayApp(
   deps: GatewayDeps,
@@ -130,6 +130,10 @@ export function createGatewayApp(
   // Never trust upstream CORS headers: the gateway owns the origin allowlist.
   app.use("*", async (c, next) => {
     await next();
+    // Decorate the final response: a raw binding Response replaces headers
+    // prepared before next(), so this must run after forwarding/early errors.
+    const requestId = c.get("requestId");
+    if (requestId) c.header("X-Request-Id", requestId);
     const corsNames: string[] = [];
     c.res.headers.forEach((_value, name) => {
       if (name.toLowerCase().startsWith("access-control-"))
@@ -161,9 +165,9 @@ export function createGatewayApp(
 
     // 1. Normalize: request id + strip untrusted headers.
     const requestId =
-      req.headers.get("x-request-id") ??
+      req.headers.get("x-request-id") ||
       `req_${crypto.randomUUID().replace(/-/g, "")}`;
-    c.header("X-Request-Id", requestId);
+    c.set("requestId", requestId);
     const log = deps.logger.child({ requestId, service: "gateway" });
 
     // HTTPS enforcement in prod (Workers are HTTPS; this guards the
@@ -292,6 +296,7 @@ export function createGatewayApp(
     const req = c.req.raw;
     const url = new URL(req.url);
     const headers = stripUntrusted(req.headers);
+    headers.set("X-Request-Id", c.get("requestId"));
     headers.delete("authorization"); // gateway verified it; don't forward tokens
 
     const authz = req.headers.get("authorization");
@@ -323,7 +328,7 @@ export function createGatewayApp(
       headers.set("X-Role", identity.role);
       headers.set("X-Plan", plan.name);
       const marker = await signGatewayMarker(deps.env.GATEWAY_SIGNING_SECRET, {
-        requestId: c.req.header("x-request-id") ?? "",
+        requestId: c.get("requestId"),
         tenantId: identity.tenantId,
         timestamp: Date.now(),
       });
