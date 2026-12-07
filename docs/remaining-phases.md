@@ -85,12 +85,15 @@ provider expansion na operational scale measurements hazijafanywa hapa.
 ## Ushahidi wa majaribio wa batch hii
 
 - Sandbox: workspace lint/typecheck/build/test zimepita. Core tests 163;
-  web tests 47; API tests 557 (pamoja na PGlite migrations + `app_user` console
+  web tests 48; API tests 557 (pamoja na PGlite migrations + `app_user` console
   tests). Hizi si live Neon/provider/browser acceptance.
 - Core mpya: HITL 23 tests; reservation ledger 12 tests.
 - Console mpya: API 20 tests (route 12, migrated SQL 8); web 14 tests
   (transport/projection/cancel 11, React controls/stale response 3).
-- Generated OpenAPI inajumuisha GET routes mpya; check ya drift inahitajika CI.
+- Generated OpenAPI inajumuisha GET routes mpya; drift check imepita sandbox.
+- Vercel clean build sasa inabuild workspace dependencies kabla ya web; bila
+  `contracts/dist` build ya zamani ilifail (TS2307), mpya imepita. Hii si live
+  deployment acceptance; GitHub/Vercel status ya commit mpya inakaguliwa tofauti.
 - GitHub Actions `.github/workflows/ci.yml` tayari ina workspace gates na
   isolated PostgreSQL migrations/RLS/multi-session suite. Hakuna workflow
   inayobadilishwa kuwa auto-deploy/auto-paid run hapa.

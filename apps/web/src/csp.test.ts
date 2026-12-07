@@ -11,6 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const vercel = JSON.parse(
   readFileSync(resolve(here, "../vercel.json"), "utf8"),
 ) as {
+  buildCommand: string;
   headers: Array<{ headers: Array<{ key: string; value: string }> }>;
 };
 
@@ -93,5 +94,13 @@ describe("vercel.json CSP", () => {
     expect(header("Strict-Transport-Security")).toContain("max-age=");
     expect(header("X-Content-Type-Options")).toBe("nosniff");
     expect(header("Referrer-Policy")).toBe("no-referrer");
+  });
+});
+
+describe("Vercel clean workspace build", () => {
+  it("builds workspace dependencies before web without relying on cached dist", () => {
+    expect(vercel.buildCommand).toBe(
+      "pnpm --filter @platform/web^... run build && pnpm --filter @platform/web run build",
+    );
   });
 });
