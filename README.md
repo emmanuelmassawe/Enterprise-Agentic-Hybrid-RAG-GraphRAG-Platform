@@ -7,7 +7,15 @@ approvals.
 
 Spec: [`agent (1).md`](agent%20(1).md) (v1.3). Decisions: [`docs/adr/`](docs/adr/README.md).
 
-## Architecture (agent.md §4)
+## Hosting target update
+
+The owner has selected **Hugging Face Docker Spaces instead of Oracle** for
+Python compute. This migration is not deployed: the existing psycopg/Bolt
+transports need Spaces-compatible networking, and graph persistence/lifecycle
+need validation. See [ADR-0021](docs/adr/0021-hugging-face-spaces-hosting-target.md).
+Neon, R2, Cloudflare and Vercel remain unchanged. No paid upgrade is authorized.
+
+## Architecture (agent.md §4; existing VM-oriented implementation)
 
 ```
 Browser (Vercel static console)
@@ -66,7 +74,8 @@ separate acceptance gates; deployed health checks are not ingestion or quality
 acceptance. Phase 4 now has a read-only tenant console and HITL validation
 primitives, **not executable human-approved actions**. Phase 5 has pure budget
 reservation primitives, **not durable production budget enforcement**; the gateway
-still uses `allowAllBudget()`. Oracle setup is paused.
+still uses `allowAllBudget()`. Oracle is replaced as the hosting target by
+Hugging Face Spaces; migration implementation is pending (ADR-0021).
 
 See [remaining phases and evidence](docs/remaining-phases.md),
 [Phase 3](docs/phase-3.md) and the spec acceptance criteria before treating any
