@@ -391,3 +391,10 @@ URI irekebishwe kwa njia iliyoreviewiwa. Usichague existing_url ukitarajia helpe
 ibadilishe secret. Canonical URI hutumiwa privately kwa native deployment gate
 na Worker version-bound DATABASE_URL; probe hupokea URI hiyo ndani ya child env
 tu, si raw password secret. No live acceptance claimed until user runs checks.
+
+## Baada ya connection checks: offline upload prerequisites
+
+Oracle provisioning imesitishwa kwa sasa. Kazi ya user mapping/global embedding
+space/nullable upload lookup inaweza kuendelea bila live ingestion au model calls:
+angalia [staging upload prerequisites](staging-upload-prerequisites.md).
+Smoke PASS si ruhusa ya kuanza `/complete` wakati Python consumer host haijathibitishwa.

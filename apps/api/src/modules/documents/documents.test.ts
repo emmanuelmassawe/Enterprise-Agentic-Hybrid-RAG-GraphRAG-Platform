@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   DocumentCompleteResponse,
   DocumentDeleteResponse,
@@ -7,6 +7,7 @@ import type {
   DocumentListResponse,
 } from "@platform/contracts";
 import { createApiApp } from "../../app.js";
+import { UploadIdentityError, EmbeddingSpaceNotProvisionedError } from "../../ports/index.js";
 import { createTestDeps, TEST_GATEWAY_SECRET, testEnv } from "../../testing/deps.js";
 import {
   TENANT_A,
@@ -94,6 +95,28 @@ describe("POST /v1/documents (flow A.1-A.2)", () => {
     // An embedding space was asserted at request time (§6.1).
     expect(world.embeddingSpaces.size).toBe(1);
     expect(doc?.row.currentVersionId).toBeNull();
+  });
+
+  it("returns fixed 403 for missing/ambiguous upload identity and never presigns", async () => {
+    const { app, deps, world } = setup();
+    const store = deps.backend.documents.forTenant({ tenantId: TENANT_A, userId: USER_A, role: "member", roles: ["member"], plan: "free", requestId: "test" });
+    vi.spyOn(store, "createUpload").mockRejectedValue(new UploadIdentityError());
+    vi.spyOn(deps.backend.documents, "forTenant").mockReturnValue(store);
+    const res = await initUpload(app, { title: "Synthetic", mimeType: "application/pdf", sizeBytes: 100, sha256: SHA }, "member");
+    expect(res.status).toBe(403);
+    expect((await res.json() as { detail: string }).detail).toBe("upload user is not provisioned for this tenant");
+    expect(world.presigned).toHaveLength(0);
+    expect(world.documents.size).toBe(0);
+  });
+
+  it("returns fixed 503 when global space is unprovisioned without creating upload", async () => {
+    const { app, deps, world } = setup();
+    vi.spyOn(deps.backend.embeddingSpaces, "ensure").mockRejectedValue(new EmbeddingSpaceNotProvisionedError());
+    const res = await initUpload(app, { title: "Synthetic", mimeType: "application/pdf", sizeBytes: 100, sha256: SHA }, "member");
+    expect(res.status).toBe(503);
+    expect((await res.json() as { detail: string }).detail).toBe("embedding space is not provisioned");
+    expect(world.presigned).toHaveLength(0);
+    expect(world.documents.size).toBe(0);
   });
 
   it("rejects a file above the configured upload cap", async () => {

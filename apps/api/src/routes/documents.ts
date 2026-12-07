@@ -9,6 +9,7 @@ import type { ApiApp, ApiVariables } from "../context.js";
 import { scopeFromContext } from "../context.js";
 import { hasPermission } from "../auth/permissions.js";
 import type { ApiDeps } from "../deps.js";
+import { UploadIdentityError, EmbeddingSpaceNotProvisionedError } from "../ports/index.js";
 import { withIdempotency } from "../modules/idempotency.js";
 import { initUpload, UploadValidationError } from "../modules/documents/init-upload.js";
 import { completeUpload, CompleteUploadError } from "../modules/documents/complete-upload.js";
@@ -64,6 +65,12 @@ export function documentsRouter(deps: ApiDeps): ApiApp {
       return c.json(outcome.body, outcome.status as 201);
     } catch (error) {
       await meter.flush();
+      if (error instanceof UploadIdentityError) {
+        return problemResponse("forbidden", "upload user is not provisioned for this tenant");
+      }
+      if (error instanceof EmbeddingSpaceNotProvisionedError) {
+        return problemResponse("service_unavailable", "embedding space is not provisioned");
+      }
       if (error instanceof UploadValidationError) {
         return problemResponse(
           error.code === "too_large" ? "validation_failed" : "validation_failed",

@@ -1,5 +1,5 @@
 import { sql, type Kysely } from "kysely";
-import type { EmbeddingSpaceStore } from "../../../ports/index.js";
+import { EmbeddingSpaceNotProvisionedError, type EmbeddingSpaceStore } from "../../../ports/index.js";
 import type { Database } from "../schema.js";
 
 /**
@@ -7,6 +7,8 @@ import type { Database } from "../schema.js";
  * the vector contract (model, dims, task types, normalization) so ingest-time
  * and query-time can never silently use different spaces. Changing the
  * embedding model is a one-way door (new space + backfill + dual-read).
+ * app_user is read-only here: ensure asserts an exact admin-provisioned contract,
+ * never inserts/upserts or silently changes normalization at request time.
  */
 class NeonEmbeddingSpaceStore implements EmbeddingSpaceStore {
   constructor(private readonly db: Kysely<Database>) {}
@@ -20,15 +22,14 @@ class NeonEmbeddingSpaceStore implements EmbeddingSpaceStore {
     normalized: boolean;
   }): Promise<string> {
     const row = await sql<{ id: string }>`
-      insert into embedding_spaces (provider, model, dims, task_doc, task_query, normalized)
-      values (${params.provider}, ${params.model}, ${params.dims},
-              ${params.taskDoc}, ${params.taskQuery}, ${params.normalized})
-      on conflict (provider, model, dims, task_doc, task_query)
-        do update set normalized = excluded.normalized
-      returning id
+      select id from embedding_spaces
+      where provider = ${params.provider} and model = ${params.model}
+        and dims = ${params.dims} and task_doc = ${params.taskDoc}
+        and task_query = ${params.taskQuery} and normalized = ${params.normalized}
+      limit 1
     `.execute(this.db);
     const id = row.rows[0]?.id;
-    if (!id) throw new Error("failed to resolve embedding space");
+    if (!id) throw new EmbeddingSpaceNotProvisionedError();
     return id;
   }
 
