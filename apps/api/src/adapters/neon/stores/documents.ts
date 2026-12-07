@@ -1,4 +1,6 @@
 import { sql, type Kysely } from "kysely";
+import { UploadIdentityError } from "../../../ports/index.js";
+import { resolveTenantUser } from "../identity.js";
 import type {
   CreateUploadInput,
   CreatedUpload,
@@ -84,6 +86,8 @@ class NeonDocumentStore implements DocumentStore {
 
   async createUpload(input: CreateUploadInput): Promise<CreatedUpload> {
     return this.run(async (tx) => {
+      const owner = await resolveTenantUser(tx, this.scope.tenantId, this.scope.userId);
+      if (!owner) throw new UploadIdentityError();
       const document = await tx
         .insertInto("documents")
         .values({
@@ -93,7 +97,7 @@ class NeonDocumentStore implements DocumentStore {
           mime_type: input.mimeType,
           visibility: input.visibility,
           status: "pending_upload",
-          created_by: this.scope.userId,
+          created_by: owner,
         })
         .returning(["id"])
         .executeTakeFirstOrThrow();
@@ -152,7 +156,7 @@ class NeonDocumentStore implements DocumentStore {
         select * from document_versions
         where tenant_id = ${this.scope.tenantId}
           and (id = ${doc.current_version_id as string | null}
-               or (${doc.current_version_id as string | null} is null
+               or (${doc.current_version_id as string | null}::uuid is null
                    and document_id = ${documentId}))
         order by version desc
         limit 1

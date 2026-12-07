@@ -1,3 +1,4 @@
+export * from "./document-errors.js";
 import type { MaintenanceStoreFactory } from "./maintenance.js";
 export * from "./maintenance.js";
 import type { ConversationStoreFactory } from "./conversations.js";

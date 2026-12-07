@@ -1,3 +1,4 @@
+import { resolveTenantUser } from "../identity.js";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import {
@@ -70,12 +71,7 @@ class NeonConversationStore implements ConversationStore {
    * auto-provision users here or cast an external Clerk subject to a UUID.
    */
   private async owner(tx: TenantDb): Promise<string | null> {
-    const rows = await sql<{
-      id: string;
-    }>`select id from users where tenant_id = ${this.scope.tenantId} and (id::text = ${this.scope.userId} or external_user_id = ${this.scope.userId}) limit 2`.execute(
-      tx,
-    );
-    return rows.rows.length === 1 ? rows.rows[0]!.id : null;
+    return resolveTenantUser(tx, this.scope.tenantId, this.scope.userId);
   }
   private async findConversation(
     tx: TenantDb,
