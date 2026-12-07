@@ -506,6 +506,7 @@ export interface ToolAuditStoreFactory {
 }
 
 export interface Backend {
+  console: import("./console.js").ConsoleStoreFactory;
   maintenance: MaintenanceStoreFactory;
   toolAudit: ToolAuditStoreFactory;
   conversations: ConversationStoreFactory;
@@ -537,3 +538,4 @@ export interface QuotaGate {
     now?: number;
   }): { ok: true } | { ok: false; reason: string; retryAfterMs: number };
 }
+export * from "./console.js";

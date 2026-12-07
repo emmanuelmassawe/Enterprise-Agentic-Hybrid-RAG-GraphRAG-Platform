@@ -1,3 +1,4 @@
+import { ConsoleListResponseSchema } from "./console.js";
 import { ReadOnlyToolCallSchema, AgentToolEventSchema } from "./tools.js";
 import {
   AgentRunSchema,
@@ -83,6 +84,54 @@ export function buildOpenApiDocument(): Record<string, unknown> {
         "Public /v1 contract served by the Cloudflare gateway. See agent.md.",
     },
     paths: {
+      ...Object.fromEntries(
+        ["approvals", "review-queue", "audit"].map((view) => [
+          `/v1/${view}`,
+          {
+            get: {
+              summary:
+                "Read-only tenant console metadata; no decision/execution capability",
+              security: [{ bearerAuth: [] }],
+              parameters: [
+                {
+                  name: "limit",
+                  in: "query",
+                  schema: {
+                    type: "integer",
+                    minimum: 1,
+                    maximum: 50,
+                    default: 20,
+                  },
+                },
+                {
+                  name: "cursor",
+                  in: "query",
+                  schema: { type: "string", maxLength: 512 },
+                },
+              ],
+              responses: {
+                "200": {
+                  description: "Metadata page (no payload/content/audit meta)",
+                  content: json(ConsoleListResponseSchema),
+                },
+                "400": {
+                  description: "Invalid query or cursor",
+                  content: problem,
+                },
+                "401": {
+                  description: "Authentication required",
+                  content: problem,
+                },
+                "403": {
+                  description: "Role or tenant user mapping denied",
+                  content: problem,
+                },
+                "503": { description: "Read unavailable", content: problem },
+              },
+            },
+          },
+        ]),
+      ),
       "/healthz": {
         get: {
           operationId: "healthz",

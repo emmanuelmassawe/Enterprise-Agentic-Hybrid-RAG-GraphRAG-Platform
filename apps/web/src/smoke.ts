@@ -14,7 +14,7 @@ const ROUTES = {
 /** Clerk token acquisition is not itself abortable. Stop awaiting it and remove
  * the listener on either outcome; runProbe never sends a late cancelled token.
  */
-function sessionToken(
+export function sessionToken(
   getToken: () => Promise<string | null>,
   signal: AbortSignal,
 ): Promise<string | null> {

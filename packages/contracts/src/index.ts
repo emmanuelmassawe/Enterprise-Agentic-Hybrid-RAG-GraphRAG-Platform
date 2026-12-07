@@ -9,3 +9,4 @@ export * from "./openapi.js";
 export * from "./agent.js";
 
 export * from "./tools.js";
+export * from "./console.js";

@@ -703,6 +703,13 @@ class FakeHealth implements HealthStore {
 }
 
 export class FakeBackend implements Backend {
+  readonly console: Backend["console"] = {
+    forTenant: () => ({
+      async list() {
+        return { items: [], nextCursor: null };
+      },
+    }),
+  };
   readonly world: FakeWorld;
   readonly conversations: Backend["conversations"];
   readonly maintenance: Backend["maintenance"];

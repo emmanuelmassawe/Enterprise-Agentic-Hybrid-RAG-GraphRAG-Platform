@@ -34,7 +34,7 @@ Cloudflare AI Gateway ─▶ Workers AI / Gemini      Neon Postgres (pgvector+ts
 | --- | --- |
 | `apps/gateway` | Public Cloudflare Worker (Hono): auth, rate limit, plan, kill switch |
 | `apps/api` | Private Worker: business logic, Zod, tenant context |
-| `apps/web` | Staging Clerk login/smoke-test page; full console in Phase 4 |
+| `apps/web` | Staging Clerk login, smoke tests and manual read-only tenant console |
 | `services/ingest-graph` | Python: `graph-api` + `ingest-worker` (FastAPI, uv-ready) |
 | `packages/contracts` | Zod schemas → generated OpenAPI (ADR-0003) |
 | `packages/config` | Typed env + policy loader/validator |
@@ -61,11 +61,17 @@ make oracle-up      # docker compose stack (needs Docker)
 
 ## Phases (agent.md §21)
 
-Phase 0 (foundations + edge) is the current scope: gateway/api Workers,
-Oracle compose skeleton, ingest-worker pull skeleton, RLS baseline,
-policies-as-data, Vercel stub with locked CSP. Later phases build ingestion,
-hybrid retrieval, reranking, GraphRAG, the agent, HITL console, and cost
-governance — each gated on its acceptance criteria plus green CI.
+Foundations, ingestion, hybrid retrieval and agent code are implemented with
+separate acceptance gates; deployed health checks are not ingestion or quality
+acceptance. Phase 4 now has a read-only tenant console and HITL validation
+primitives, **not executable human-approved actions**. Phase 5 has pure budget
+reservation primitives, **not durable production budget enforcement**; the gateway
+still uses `allowAllBudget()`. Oracle setup is paused.
+
+See [remaining phases and evidence](docs/remaining-phases.md),
+[Phase 3](docs/phase-3.md) and the spec acceptance criteria before treating any
+phase as complete. Live ingestion, quality/safety/latency, action execution and
+operational/cost acceptance remain outstanding.
 
 ## Staging deployment
 
