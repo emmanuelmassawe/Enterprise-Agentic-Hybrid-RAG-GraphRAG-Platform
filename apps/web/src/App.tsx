@@ -1,3 +1,4 @@
+import { ConsolePanel } from "./ConsolePanel";
 import { useEffect, useRef, useState } from "react";
 import { SignIn, useAuth, useClerk } from "@clerk/react";
 import { STAGING_GATEWAY } from "./config";
@@ -9,6 +10,7 @@ export function App() {
   const [results, setResults] = useState<Partial<Record<Probe, ProbeResult>>>(
     {},
   );
+  const [signingOut, setSigningOut] = useState(false);
   const [busy, setBusy] = useState<Probe | null>(null);
   const active = useRef<AbortController | null>(null);
   const generation = useRef(0);
@@ -19,6 +21,7 @@ export function App() {
     active.current = null;
     setResults({});
     setBusy(null);
+    setSigningOut(false);
     return () => {
       generation.current++;
       active.current?.abort();
@@ -43,6 +46,7 @@ export function App() {
   }
 
   async function logout() {
+    setSigningOut(true);
     generation.current++;
     active.current?.abort();
     active.current = null;
@@ -51,6 +55,7 @@ export function App() {
     try {
       await signOut({ redirectUrl: "/" });
     } catch {
+      setSigningOut(false);
       setResults({
         health: {
           ok: false,
@@ -65,7 +70,7 @@ export function App() {
     <main>
       <header>
         <span className="badge">SYNTHETIC STAGING · SMOKE TESTS ONLY</span>
-        <h1>Platform connection checks</h1>
+        <h1>Platform staging console</h1>
         <p>
           Sign in with your existing Clerk test user, then verify the private
           API and database connection. No model calls, uploads or conversations
@@ -136,15 +141,18 @@ export function App() {
         ))}
         {!isSignedIn && <p>Sign in to enable the authenticated checks.</p>}
       </section>
+      {isSignedIn && !signingOut && (
+        <ConsolePanel key={sessionId} getToken={() => getToken()} />
+      )}
       <footer>
         <p>
           Destination: <code>{STAGING_GATEWAY}</code>
         </p>
         <p>
-          Workers Free quotas apply. These checks are not ingestion,
-          tenant-isolation acceptance, or Phase-3 quality/latency evidence.
-          Never paste JWTs, passwords or backend API keys into this page or
-          chat.
+          Workers Free quotas apply. These checks and metadata views are not
+          ingestion, tenant-isolation acceptance, or Phase-3 quality/latency
+          evidence. Never paste JWTs, passwords or backend API keys into this
+          page or chat.
         </p>
       </footer>
     </main>

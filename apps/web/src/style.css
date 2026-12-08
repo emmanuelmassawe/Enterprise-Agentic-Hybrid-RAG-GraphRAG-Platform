@@ -114,3 +114,34 @@ code {
     padding: 20px;
   }
 }
+nav {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+nav button {
+  background: #e5eee9;
+  color: #234d3d;
+}
+nav button[aria-pressed="true"] {
+  background: #1c604b;
+  color: white;
+}
+.table-scroll {
+  overflow-x: auto;
+  margin: 16px 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.85rem;
+}
+th,
+td {
+  text-align: left;
+  padding: 10px;
+  border-bottom: 1px solid #dbe3df;
+  max-width: 340px;
+  overflow-wrap: anywhere;
+}

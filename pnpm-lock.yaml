@@ -148,6 +148,9 @@ importers:
       '@clerk/react':
         specifier: 6.20.0
         version: 6.20.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@platform/contracts':
+        specifier: workspace:^
+        version: link:../../packages/contracts
       react:
         specifier: ^18.3.1
         version: 18.3.1

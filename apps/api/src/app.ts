@@ -1,3 +1,4 @@
+import { consoleRouter } from "./routes/console.js";
 import { Hono } from "hono";
 import { warmupFailureCategory } from "./modules/health/warmup-diagnostics.js";
 import { verifyGatewayMarker } from "@platform/auth";
@@ -107,6 +108,7 @@ export function createApiApp(deps: ApiDeps): ApiApp {
   app.route("/v1/documents", documentsRouter(deps));
   app.route("/v1/search", searchRouter(deps));
   app.route("/v1/usage", usageRouter(deps));
+  app.route("/v1", consoleRouter(deps));
 
   app.notFound(() => problemResponse("not_found", "route not found"));
 

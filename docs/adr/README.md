@@ -9,7 +9,7 @@ free number. Format: MADR-lite (Context / Decision / Consequences).
 | [0001](0001-auth-provider-clerk.md) | Auth provider: Clerk behind AuthProvider port | Accepted (default; §22 blocking #1 — owner may reverse) |
 | [0002](0002-python-runtime-versions.md) | Python runtime: code targets 3.11+, images ship 3.12 | Accepted |
 | [0003](0003-contracts-first-openapi.md) | Contracts-first: Zod schemas generate OpenAPI | Accepted |
-| [0004](0004-single-oracle-vm.md) | Single Oracle VM, no L7 load balancer in v1 | Accepted (Locked, §2) |
+| [0004](0004-single-oracle-vm.md) | Single Oracle VM, no L7 load balancer in v1 | Superseded by ADR-0021 (owner changed hosting target) |
 | [0005](0005-bm25-inside-neon.md) | BM25 inside Neon via LexicalIndex port | Proposed — spike in Phase 1 |
 | [0006](0006-modular-monolith-two-processes.md) | Modular monolith: one Python codebase, two processes | Accepted (Locked, §2) |
 | [0007](0007-cloudflare-queues-workflows.md) | Cloudflare Queues + Workflows for orchestration | Accepted (Locked, §2) |
@@ -26,3 +26,4 @@ free number. Format: MADR-lite (Context / Decision / Consequences).
 | [0018](0018-relaxed-ann-materialized-candidates.md) | Materialize and re-sort a bounded relaxed ANN candidate pool before top-k | Accepted |
 | [0019](0019-conversation-memory-and-verified-streaming.md) | Provenance-preserving conversation memory and verified-output streaming | Accepted implementation; live acceptance pending |
 | [0020](0020-budgeted-embedding-overlap-and-safe-degradation.md) | Budgeted route/query-embedding overlap and safe degradation endpoints | Accepted implementation; live acceptance pending |
+| [0021](0021-hugging-face-spaces-hosting-target.md) | Hugging Face Spaces replaces Oracle as hosting target | Direction accepted; migration and acceptance pending |
