@@ -19,6 +19,13 @@ network="platform-offline-$$"
 api="platform-graph-offline-$$"
 proxy="platform-nginx-offline-$$"
 cleanup() {
+  result=$?
+  if [ "$result" -ne 0 ]; then
+    # All credentials here are synthetic. Retain bounded container diagnostics
+    # before cleanup so a startup error is not misreported as a DNS problem.
+    docker logs --tail 20 "$api" 2>&1 || true
+    docker logs --tail 20 "$proxy" 2>&1 || true
+  fi
   docker rm -f "$proxy" "$api" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   rm -f "$config"
@@ -30,7 +37,7 @@ python3 scripts/ec2_config_check.py "$config"
 docker build -t platform-ingest-graph:offline-ci -f services/ingest-graph/Dockerfile .
 docker network create "$network" >/dev/null
 docker run -d --name "$api" --network "$network" --network-alias graph-api \
-  -e ENVIRONMENT=staging --read-only --tmpfs /tmp:size=64m \
+  -e ENVIRONMENT=staging --read-only --tmpfs /tmp:size=64m,mode=1777 \
   --cap-drop ALL --security-opt no-new-privileges \
   --health-cmd="python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')\"" \
   --health-interval=1s --health-start-period=2s --health-retries=30 \
@@ -46,7 +53,7 @@ done
 docker run --rm --network "$network" --entrypoint nginx \
   -v "$PWD/infra/ec2/nginx.conf:/etc/nginx/nginx.conf:ro" "$NGINX_IMAGE" -t
 docker run -d --name "$proxy" --network "$network" --network-alias proxy \
-  --read-only --tmpfs /tmp:size=32m --cap-drop ALL --security-opt no-new-privileges \
+  --read-only --tmpfs /tmp:size=32m,mode=1777 --cap-drop ALL --security-opt no-new-privileges \
   --entrypoint nginx -v "$PWD/infra/ec2/nginx.conf:/etc/nginx/nginx.conf:ro" \
   "$NGINX_IMAGE" -g 'daemon off;' >/dev/null
 docker exec -i "$api" python - <<'PY'
