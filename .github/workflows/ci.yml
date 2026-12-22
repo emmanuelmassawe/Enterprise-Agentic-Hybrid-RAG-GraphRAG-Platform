@@ -31,6 +31,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm build
+      - name: Mermaid syntax and diagram links (offline)
+        run: pnpm diagrams:check
       - run: pnpm test
       - name: Staging Worker bundles (synthetic config, no credentials or deployment)
         env:
@@ -84,7 +86,7 @@ jobs:
       # Neon runs Postgres 17 + pgvector 0.8 (§3.5).
       PG_TEST_IMAGE: pgvector/pgvector:pg17
       PG_TEST_CONTAINER: platform-pg-ci
-      PG_TEST_REUSE: "1"   # the second run must hit the SAME database
+      PG_TEST_REUSE: "1" # the second run must hit the SAME database
       APP_DB_PASSWORD: ci-only-password
       PG_TEST_PORT: "55432" # loopback only, disposable container; no Neon secrets
     steps:
@@ -163,3 +165,15 @@ jobs:
             --include="*.yaml" --include="*.sql" --include="*.sh" . \
             | grep -v node_modules || true
           ! git grep -IEn "(sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})" -- ':!*.lock' || true
+
+  ec2-offline:
+    name: EC2 — disposable image and proxy safety (no deployment)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compose, hardened Python image and nginx route checks
+        run: bash scripts/ec2-offline-check.sh

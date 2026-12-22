@@ -1,0 +1,164 @@
+# Offline-prepared EC2 staging target. This file creates no AWS resources.
+name: platform-ec2
+x-python: &python
+  image: platform-ingest-graph:${RELEASE_TAG:?set immutable release tag}
+  build:
+    context: ../..
+    dockerfile: services/ingest-graph/Dockerfile
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: ["/tmp:size=512m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: &logs
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+services:
+  neo4j:
+    image: ${NEO4J_IMAGE:?set reviewed Neo4j 5 community image digest}
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?set runtime secret}
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1280m
+      NEO4J_server_memory_pagecache_size: 768m
+    mem_limit: 3g
+    cpus: 1.0
+    volumes: ["neo4j-data:/data", "neo4j-logs:/logs"]
+    networks: [data]
+    healthcheck:
+      test:
+        ["CMD-SHELL", "wget -q -O /dev/null http://localhost:7474 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+    logging: *logs
+  graph-schema:
+    image: ${NEO4J_IMAGE:?}
+    profiles: [maintenance]
+    restart: "no"
+    user: neo4j
+    environment:
+      NEO4J_USERNAME: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?}
+    entrypoint: [cypher-shell]
+    command:
+      [
+        "-a",
+        "bolt://neo4j:7687",
+        "--non-interactive",
+        "--fail-fast",
+        "-f",
+        "/schema.cypher",
+      ]
+    volumes: ["../../graph/schema.cypher:/schema.cypher:ro"]
+    networks: [data]
+    depends_on:
+      neo4j: { condition: service_healthy }
+    logging: *logs
+  graph-api:
+    <<: *python
+    command:
+      [
+        uvicorn,
+        "ingest_graph.entrypoints.graph_api:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--no-access-log",
+      ]
+    mem_limit: 768m
+    cpus: 0.5
+    environment:
+      ENVIRONMENT: staging
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?}
+      INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?}
+      CF_ACCESS_CLIENT_ID: ${CF_ACCESS_CLIENT_ID:?}
+      CF_ACCESS_CLIENT_SECRET: ${CF_ACCESS_CLIENT_SECRET:?}
+    networks: [data, graph]
+    healthcheck:
+      test:
+        [
+          CMD,
+          python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3).close()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      neo4j: { condition: service_healthy }
+  ingest-worker:
+    <<: *python
+    # Explicit profile: bringing up graph cannot accidentally start paid jobs.
+    profiles: [ingestion]
+    command: [python, -m, ingest_graph.entrypoints.ingest_worker]
+    mem_limit: 2560m
+    cpus: 1.0
+    stop_grace_period: 90s
+    environment:
+      ENVIRONMENT: staging
+      LLM_TIER: ${LLM_TIER:?explicit provider data tier}
+      DATABASE_URL: ${DATABASE_URL:?app_user connection only}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?}
+      CF_ACCOUNT_ID: ${CF_ACCOUNT_ID:?}
+      QUEUE_API_TOKEN: ${QUEUE_API_TOKEN:?}
+      QUEUE_INGEST_ID: ${QUEUE_INGEST_ID:?}
+      AI_GATEWAY_BASE_URL: ${AI_GATEWAY_BASE_URL:?}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?}
+      EMBED_MODEL: ${EMBED_MODEL:?}
+      EMBED_DIMS: ${EMBED_DIMS:-768}
+      MODEL_EXTRACT: ${MODEL_EXTRACT:?}
+      GRAPH_STAGES_ENABLED: "true"
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:?}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:?}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:?}
+      R2_BUCKET: ${R2_BUCKET:?}
+    networks: [data, egress]
+    depends_on:
+      neo4j: { condition: service_healthy }
+  nginx:
+    image: ${NGINX_IMAGE:?set reviewed unprivileged nginx image digest}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=32m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: [nginx]
+    command: ["-g", "daemon off;"]
+    mem_limit: 64m
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro"]
+    networks: [graph, tunnel]
+    depends_on:
+      graph-api: { condition: service_healthy }
+    logging: *logs
+  cloudflared:
+    image: ${CLOUDFLARED_IMAGE:?set reviewed cloudflared image digest}
+    profiles: [edge]
+    restart: unless-stopped
+    command: [tunnel, --no-autoupdate, run]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    networks: [tunnel, egress]
+    depends_on: [nginx]
+    logging: *logs
+networks:
+  data: { internal: true }
+  graph: { internal: true }
+  tunnel: { internal: true }
+  egress: {}
+volumes:
+  neo4j-data: {}
+  neo4j-logs: {}

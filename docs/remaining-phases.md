@@ -1,3 +1,8 @@
+> Current target: **EC2**, not Oracle or Hugging Face. Deployment is deferred.
+> See [current project status](project-status.md), [EC2 handoff](../infra/ec2/README.md)
+> and [diagrams](diagrams/README.md). Evidence counts below describe the earlier
+> console batch, not the current commit's acceptance.
+
 # Hali ya phases zilizobaki — 2026-11-29
 
 Hii ni rekodi ya utekelezaji, **si cheti kwamba acceptance imekamilika**.
