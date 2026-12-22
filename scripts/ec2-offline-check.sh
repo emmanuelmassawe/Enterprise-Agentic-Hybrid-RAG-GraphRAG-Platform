@@ -50,7 +50,8 @@ for attempt in $(seq 1 40); do
   sleep 1
 done
 [ "$status" = healthy ]
-docker run --rm --network "$network" --entrypoint nginx \
+docker run --rm --network "$network" --read-only --tmpfs /tmp:size=32m,mode=1777 \
+  --cap-drop ALL --security-opt no-new-privileges --entrypoint nginx \
   -v "$PWD/infra/ec2/nginx.conf:/etc/nginx/nginx.conf:ro" "$NGINX_IMAGE" -t
 docker run -d --name "$proxy" --network "$network" --network-alias proxy \
   --read-only --tmpfs /tmp:size=32m,mode=1777 --cap-drop ALL --security-opt no-new-privileges \
