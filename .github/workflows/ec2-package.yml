@@ -15,7 +15,20 @@ jobs:
       - name: Source archive safety tests (offline)
         run: python3 -m unittest discover -s scripts/tests -p test_ec2_package.py -v
       - name: Disposable container and edge allowlist checks
-        run: bash scripts/ec2-offline-check.sh
+        run: |
+          set +e
+          bash scripts/ec2-offline-check.sh > /tmp/ec2-offline.log 2>&1
+          rc=$?
+          cat /tmp/ec2-offline.log
+          if [ "$rc" -ne 0 ]; then
+            python3 - <<'PYTHON'
+          from pathlib import Path
+          text = Path('/tmp/ec2-offline.log').read_text()[-3500:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=EC2 disposable check::' + text)
+          PYTHON
+          fi
+          exit "$rc"
       - name: Prepare source-only handoff (no secrets or AWS calls)
         run: python3 scripts/ec2_package.py --output /tmp/platform-ec2-source.tgz
       - uses: actions/upload-artifact@v4

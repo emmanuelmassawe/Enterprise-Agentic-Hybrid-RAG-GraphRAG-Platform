@@ -176,4 +176,17 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compose, hardened Python image and nginx route checks
-        run: bash scripts/ec2-offline-check.sh
+        run: |
+          set +e
+          bash scripts/ec2-offline-check.sh > /tmp/ec2-offline.log 2>&1
+          rc=$?
+          cat /tmp/ec2-offline.log
+          if [ "$rc" -ne 0 ]; then
+            python3 - <<'PYTHON'
+          from pathlib import Path
+          text = Path('/tmp/ec2-offline.log').read_text()[-3500:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=EC2 disposable check::' + text)
+          PYTHON
+          fi
+          exit "$rc"
