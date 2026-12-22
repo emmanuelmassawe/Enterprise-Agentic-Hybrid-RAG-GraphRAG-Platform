@@ -25,21 +25,8 @@ cleanup() {
 }
 trap cleanup EXIT
 docker compose -f infra/ec2/compose.yml --profile edge --profile ingestion --profile maintenance config --format json > "$config"
-python3 - "$config" <<'PY'
-import json, sys
-config = json.load(open(sys.argv[1]))
-services = config['services']
-assert len(services) == 6
-assert all(not s.get('ports') and not s.get('privileged') for s in services.values())
-assert config['networks']['data']['internal'] is True
-assert services['ingest-worker']['profiles'] == ['ingestion']
-assert services['cloudflared']['profiles'] == ['edge']
-assert services['graph-schema']['profiles'] == ['maintenance']
-assert services['graph-api']['environment']['ENVIRONMENT'] == 'staging'
-assert 'TUNNEL_TOKEN' not in services['ingest-worker']['environment']
-assert 'DATABASE_URL' not in services['graph-api']['environment']
-assert sum(s.get('mem_limit', 0) for s in services.values()) < 7 * 1024**3
-PY
+python3 scripts/ec2_config_check.py "$config"
+
 docker build -t platform-ingest-graph:offline-ci -f services/ingest-graph/Dockerfile .
 docker network create "$network" >/dev/null
 docker run -d --name "$api" --network "$network" --network-alias graph-api \
