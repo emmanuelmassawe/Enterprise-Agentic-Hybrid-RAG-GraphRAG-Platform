@@ -7,27 +7,37 @@ approvals.
 
 Spec: [`agent (1).md`](agent%20(1).md) (v1.3). Decisions: [`docs/adr/`](docs/adr/README.md).
 
-## Hosting target update
+## Current target and project status
 
-The owner has selected **Hugging Face Docker Spaces instead of Oracle** for
-Python compute. This migration is not deployed: the existing psycopg/Bolt
-transports need Spaces-compatible networking, and graph persistence/lifecycle
-need validation. See [ADR-0021](docs/adr/0021-hugging-face-spaces-hosting-target.md).
-Neon, R2, Cloudflare and Vercel remain unchanged. No paid upgrade is authorized.
+**EC2 hosts Python ingest-worker, graph-api and Neo4j; deployment is deferred.**
+Cloudflare Workers/Queues/Workflows/R2/KV, Neon, Vercel and Clerk remain in place.
+Oracle and Hugging Face are historical targets, superseded by
+[ADR-0022](docs/adr/0022-ec2-python-and-neo4j.md).
 
-## Architecture (agent.md §4; existing VM-oriented implementation)
+- [Implementation matrix and remaining release gates](docs/project-status.md)
+- [Architecture, sequence, data and recovery diagrams](docs/diagrams/README.md)
+- [Prepared EC2 source package and operator runbook](infra/ec2/README.md)
 
-```
-Browser (Vercel static console)
-   │  JWT
+**Not yet a completed production system:** durable action approvals/execution and
+production tenant-wide budget enforcement still need implementation; live
+quality, latency, cost and restore acceptance are outstanding.
+
+## Architecture
+
+```text
+Browser (Vercel + Clerk)
+   │ bearer JWT
    ▼
-Cloudflare: gateway Worker (public) ──service binding──▶ api Worker (private)
-   │ rate limit · plan · budget · kill switch · CORS        │ Zod · RLS · budgets
-   ▼                                                        ▼
-Cloudflare AI Gateway ─▶ Workers AI / Gemini      Neon Postgres (pgvector+tsvector)
-                                                  R2 (documents, artifacts)
-                                                  Oracle VM (Tunnel→nginx→graph-api,
-                                                             ingest-worker, Neo4j)
+Cloudflare public gateway ──service binding──▶ private API Worker
+   │ rate limit · plan · kill switch              │ tenant-scoped transactions
+   │                                             ├── Neon (RLS + vectors/text)
+   │                                             ├── R2 / KV
+   │                                             ├── Queues / Workflows
+   │                                             └── AI Gateway / providers
+   │
+   └─ API graph reads → Access + Tunnel → EC2 cloudflared → nginx → graph-api
+                                                                │ Bolt internal
+      Queues ← outbound HTTPS pull ← EC2 ingest-worker ───────▶ Neo4j on EBS
 ```
 
 - **Neo4j is a rebuildable projection** of `extraction.jsonl` in R2 — Neon+R2
@@ -51,7 +61,8 @@ Cloudflare AI Gateway ─▶ Workers AI / Gemini      Neon Postgres (pgvector+ts
 | `policies/` | plans, hitl, retrieval, guardrails, prices, email (+ schemas) |
 | `db/migrations` | Neon baseline schema + RLS |
 | `graph/` | Neo4j schema + closed Cypher catalog (tenant-linted in CI) |
-| `infra/oracle` | compose, nginx, tunnel config, bootstrap |
+| `infra/ec2` | Active prepared Compose/proxy/runbook; deployment deferred |
+| `infra/oracle` | Historical Oracle config, not the active deployment target |
 | `evals/` | golden datasets (Phase 1+) |
 | `docs/adr`, `docs/api` | decisions, generated OpenAPI |
 
@@ -64,7 +75,7 @@ make test           # vitest everywhere + pytest for the Python service
 make ci             # full local gate (mirrors .github/workflows/ci.yml)
 make dev            # wrangler dev for gateway+api
 make dev-web        # Vite staging smoke-test UI (public config required)
-make oracle-up      # docker compose stack (needs Docker)
+make ec2-package    # Source-only handoff artifact; NO deployment
 ```
 
 ## Phases (agent.md §21)
@@ -74,8 +85,8 @@ separate acceptance gates; deployed health checks are not ingestion or quality
 acceptance. Phase 4 now has a read-only tenant console and HITL validation
 primitives, **not executable human-approved actions**. Phase 5 has pure budget
 reservation primitives, **not durable production budget enforcement**; the gateway
-still uses `allowAllBudget()`. Oracle is replaced as the hosting target by
-Hugging Face Spaces; migration implementation is pending (ADR-0021).
+still uses `allowAllBudget()`. EC2 is the prepared hosting target; rollout is
+deferred (ADR-0022).
 
 See [remaining phases and evidence](docs/remaining-phases.md),
 [Phase 3](docs/phase-3.md) and the spec acceptance criteria before treating any

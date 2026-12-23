@@ -1,4 +1,8 @@
-# Oracle Cloud VM deployment (agent.md §3.1, ADR-0004)
+# Historical Oracle deployment (not the active target)
+
+Use [EC2 handoff](../ec2/README.md) and [ADR-0022](../../docs/adr/0022-ec2-python-and-neo4j.md).
+Do not follow this bootstrap for the current project. The material below is
+retained as historical reference.
 
 Single VM: arm64 (Ampere A1, 2 OCPU / 12 GB). Everything here runs in
 Docker; Neo4j Community is self-hosted (§2 Locked decision).

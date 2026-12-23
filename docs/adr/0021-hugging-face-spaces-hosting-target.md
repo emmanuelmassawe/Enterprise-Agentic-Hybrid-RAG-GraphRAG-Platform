@@ -2,6 +2,8 @@
 
 ## Status
 
+**Superseded by [ADR-0022](0022-ec2-python-and-neo4j.md): EC2 is now the target.**
+
 Hosting direction accepted by the owner. Migration implementation and live
 acceptance **pending**. Supersedes ADR-0004's Oracle-only hosting requirement;
 other security, tenant-isolation and accounting requirements remain unchanged.

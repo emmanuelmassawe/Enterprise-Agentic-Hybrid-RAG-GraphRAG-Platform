@@ -1,5 +1,5 @@
 # Enterprise Agentic Hybrid RAG + GraphRAG Platform — dev entry points.
-# See agent.md §18/§21. Phase 0 scope only; later phases add targets.
+# See agent.md §18/§21 and docs/project-status.md; deployment is deferred.
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -34,7 +34,7 @@ test: ## Run all unit tests (JS + Python)
 
 .PHONY: ci
 ci: ## Run the full local CI gate (mirrors .github/workflows/ci.yml)
-	$(MAKE) lint typecheck test policy-check cypher-lint nginx-test contract-check
+	$(MAKE) lint typecheck test policy-check cypher-lint nginx-test contract-check diagrams-check
 
 # ── Python service ───────────────────────────────────────────────────────────
 PY := services/ingest-graph
@@ -109,3 +109,15 @@ db-migrate: ## Apply Neon migrations (dbmate)
 rebuild-graph: ## Rebuild Neo4j projection from R2 extraction.jsonl (no LLM calls)
 	@test -n "$(TENANT)" || { echo "usage: make rebuild-graph TENANT=<uuid> [DOCUMENT=<uuid>] [-- DRY_RUN=1]"; exit 2; }
 	cd $(PY) && $(PY_RUN) -m ingest_graph.entrypoints.rebuild_graph --tenant $(TENANT) $(if $(DOCUMENT),--document $(DOCUMENT),) $(if $(DRY_RUN),--dry-run,)
+
+# ── Offline EC2 preparation (no cloud calls/deployment) ──────────────────────
+.PHONY: ec2-package ec2-check
+ec2-package: ## Create source-only EC2 handoff archive (no secrets or deployment)
+	python3 scripts/ec2_package.py --output out/platform-ec2-source.tgz
+
+ec2-check: ## Disposable Docker image/proxy safety checks (requires Docker)
+	bash scripts/ec2-offline-check.sh
+
+.PHONY: diagrams-check
+diagrams-check: ## Parse Mermaid diagrams and verify their local links (offline)
+	pnpm diagrams:check

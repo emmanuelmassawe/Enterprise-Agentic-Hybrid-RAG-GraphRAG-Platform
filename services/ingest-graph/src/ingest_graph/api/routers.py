@@ -7,13 +7,15 @@ hydration and the ACL check happen in Neon, on the api side (§8.6).
 Two rules shape the code below:
 
 * the strategy name is resolved through the catalog, so an unknown one is a 400
-  and there is no Cypher string anywhere in this file (§12.3 rule 3);
+  and request-derived Cypher is never built here (§12.3 rule 3). The only
+  inline statement is the constant, data-free operational readiness probe;
 * the JWT's tenant is the authority, and the body's `tenant_id` is cross-checked
   against it rather than trusted (§5.4, §12.1).
 """
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,7 +23,6 @@ from pydantic import BaseModel, Field
 
 from ingest_graph.api.auth import require_service_auth
 from ingest_graph.api.graph_deps import get_catalog, get_store, get_write_catalog, tenant_of
-from ingest_graph.config import Settings, load_settings
 from ingest_graph.graph.catalog import CatalogError, CypherCatalog
 from ingest_graph.graph.store import GraphStore, GraphUnavailableError, delete_document, retrieve
 
@@ -70,27 +71,25 @@ async def catalog_names(catalog: CypherCatalog = Depends(get_catalog)) -> dict[s
 
 
 @router.get("/readyz")
-async def readyz(settings: Settings = Depends(load_settings)) -> dict[str, object]:
-    """Readiness: Neo4j reachable (skipped when unconfigured, e.g. local dev)."""
-    checks: dict[str, str] = {"graph_api": "ok"}
-    if settings.neo4j_password:
-        try:
-            from neo4j import GraphDatabase
+async def readyz(
+    store: GraphStore = Depends(get_store),
+    catalog: CypherCatalog = Depends(get_catalog),
+) -> dict[str, str]:
+    """Internal read-path readiness, not ingestion or end-to-end acceptance.
 
-            driver = GraphDatabase.driver(  # pyright: ignore[reportUnknownMemberType]
-                settings.neo4j_uri,
-                auth=(settings.neo4j_user, settings.neo4j_password),
-            )
-            with driver.session() as session:  # pyright: ignore[reportUnknownMemberType]
-                session.run("RETURN 1")
-            driver.close()
-            checks["neo4j"] = "ok"
-        except Exception:
-            checks["neo4j"] = "fail"
-            return {"status": "not_ready", "checks": checks}
-    else:
-        checks["neo4j"] = "skipped"
-    return {"status": "ready", "checks": checks}
+    Missing configuration/catalog is 503 via dependencies. A bounded constant
+    read uses the same async pool as retrieval and never logs driver details.
+    The edge proxy deliberately does not expose this operational endpoint.
+    """
+    try:
+        rows = await asyncio.wait_for(store.execute("RETURN 1 AS ok", {}), timeout=2.0)
+        if rows != [{"ok": 1}] or not catalog.names:
+            raise HTTPException(status_code=503, detail="graph not ready")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="graph not ready") from exc
+    return {"status": "ready"}
 
 
 @router.post("/internal/graph/retrieve", response_model=GraphRetrieveResponse)

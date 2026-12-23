@@ -1,5 +1,5 @@
 # One image, two processes (ADR-0006): graph-api + ingest-worker.
-# arm64-compatible (Oracle Ampere A1, agent.md §3.1).
+# VM-compatible image; active host target is EC2 (ADR-0022).
 FROM python:3.12-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Build context is the REPO ROOT (see infra/oracle/docker-compose.yml) so the
+# Build context is the REPO ROOT (see infra/ec2/compose.yml) so the
 # image can carry `policies/*.yaml` — policy is data and both runtimes read the
 # same files (§17 rule 4).
 # Same pins as pyproject.toml so the image and CI resolve identically.

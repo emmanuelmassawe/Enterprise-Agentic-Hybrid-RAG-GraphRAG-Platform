@@ -1,0 +1,17 @@
+# Default deny: only the Python image's reviewed build inputs enter Docker.
+**
+!services/
+!services/ingest-graph/
+!services/ingest-graph/pyproject.toml
+!services/ingest-graph/Dockerfile
+!services/ingest-graph/src/
+!services/ingest-graph/src/**
+!policies/
+!policies/**
+!graph/
+!graph/**
+**/__pycache__/**
+**/*.pyc
+**/.env*
+**/*.pem
+**/*.key
